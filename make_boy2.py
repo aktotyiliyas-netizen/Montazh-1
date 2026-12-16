@@ -34,6 +34,7 @@ TEXTS = {
         "name": "ASYLBEK DENTAL",
         "addr": "Шымкент, Қожанов көшесі, 2/5",
         "disc": "Қарсы көрсетілімдері бар. Маман кеңесі қажет.",
+        "cta": "Тегін консультацияға жазылыңыз",
     },
     "ru": {
         "script": "лечим зубы",
@@ -43,6 +44,7 @@ TEXTS = {
         "name": "ASYLBEK DENTAL",
         "addr": "Шымкент, ул. Кожанова, 2/5",
         "disc": "Есть противопоказания. Необходима консультация специалиста.",
+        "cta": "Запишитесь на бесплатную консультацию",
     },
 }
 
@@ -139,10 +141,10 @@ def draw_pills(img, t, dy):
     put(img, lay)
 
 
-def draw_footer(img, t, y0):
+def draw_footer(img, t, y0, k=1.0):
     """Белая плашка внизу: адрес, название клиники, предупреждение."""
     W = img.width
-    x0, x1, h = 130, W - 130, 150
+    x0, x1, h = 130, W - 130, int(150 * k)
     sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
     ImageDraw.Draw(sh).rounded_rectangle((x0, y0 + 8, x1, y0 + h + 8), 40, fill=(20, 60, 75, 70))
     img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(14)))
@@ -150,14 +152,46 @@ def draw_footer(img, t, y0):
     d = ImageDraw.Draw(lay)
     d.rounded_rectangle((x0 * SS, y0 * SS, x1 * SS, (y0 + h) * SS), 40 * SS, fill=(255, 255, 255, 245))
     cx = W // 2
-    nf = mfont(40 * SS, "ExtraBold")
-    d.text((cx * SS, (y0 + 38) * SS), t["name"], font=nf, fill=NAVY, anchor="mm")
-    af = mfont(30 * SS, "Medium")
+    nf = mfont(int(40 * k) * SS, "ExtraBold")
+    d.text((cx * SS, (y0 + 38 * k) * SS), t["name"], font=nf, fill=NAVY, anchor="mm")
+    af = mfont(int(30 * k) * SS, "Medium")
     aw = d.textlength(t["addr"], font=af)
-    icon_pin(d, cx * SS - aw / 2 - 22 * SS, (y0 + 82) * SS, 26 * SS, SCRIPT_COL, 4 * SS)
-    d.text((cx * SS + 12 * SS, (y0 + 82) * SS), t["addr"], font=af, fill=INK, anchor="mm")
-    df = mfont(fit(t["disc"], lambda s: mfont(s, "Medium"), 22 * SS, (x1 - x0 - 60) * SS), "Medium")
-    d.text((cx * SS, (y0 + 122) * SS), t["disc"], font=df, fill=GRAY, anchor="mm")
+    icon_pin(d, cx * SS - aw / 2 - 22 * k * SS, (y0 + 82 * k) * SS, 26 * k * SS, SCRIPT_COL, 4 * SS)
+    d.text((cx * SS + 12 * k * SS, (y0 + 82 * k) * SS), t["addr"], font=af, fill=INK, anchor="mm")
+    df = mfont(fit(t["disc"], lambda s: mfont(s, "Medium"), int(22 * k) * SS, (x1 - x0 - 60) * SS), "Medium")
+    d.text((cx * SS, (y0 + 122 * k) * SS), t["disc"], font=df, fill=GRAY, anchor="mm")
+    put(img, lay)
+
+
+CTA_COL = (38, 128, 152)
+
+
+def draw_cta(img, t, y0, h=86, arrow=80):
+    """Бирюзовая кнопка «Тегін консультацияға жазылыңыз» и стрелка вниз под ней."""
+    W = img.width
+    cx = W // 2
+    lay = layer(img.size)
+    d = ImageDraw.Draw(lay)
+    size = fit(t["cta"], lambda s: mfont(s, "Bold"), int(h * 0.42) * SS, (W - 330) * SS)
+    f = mfont(size, "Bold")
+    tw = d.textlength(t["cta"], font=f) / SS
+    x0, x1 = cx - tw / 2 - 48, cx + tw / 2 + 48
+    sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle((x0, y0 + 8, x1, y0 + h + 8), h // 2, fill=(15, 60, 75, 90))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(12)))
+    d.rounded_rectangle((x0 * SS, y0 * SS, x1 * SS, (y0 + h) * SS), h // 2 * SS, fill=CTA_COL,
+                        outline=WHITE, width=3 * SS)
+    d.text((cx * SS, (y0 + h / 2) * SS), t["cta"], font=f, fill=WHITE, anchor="mm")
+    # стрелка вниз: белая подложка + бирюзовая стрелка
+    ya, yb = y0 + h + 14, y0 + h + 14 + arrow
+    hw = arrow * 0.42
+    for col, w in ((WHITE, 22), (CTA_COL, 12)):
+        d.line([(cx * SS, ya * SS), (cx * SS, (yb - 4) * SS)], fill=col, width=w * SS)
+        d.line([((cx - hw) * SS, (yb - hw) * SS), (cx * SS, yb * SS), ((cx + hw) * SS, (yb - hw) * SS)],
+               fill=col, width=w * SS, joint="curve")
+        r = w / 2
+        for px, py in ((cx, ya), (cx - hw, yb - hw), (cx + hw, yb - hw), (cx, yb)):
+            d.ellipse(((px - r) * SS, (py - r) * SS, (px + r) * SS, (py + r) * SS), fill=col)
     put(img, lay)
 
 
@@ -167,13 +201,15 @@ def make(base, lang, fmt):
         img = base.convert("RGBA")
         draw_texts(img, t, (290, 400, 505), 1.0)
         draw_pills(img, t, 0)
-        draw_footer(img, t, 1585)
-    else:   # пост 4:5 — окно 1080×1350 с y=300, шрифты чуть меньше
-        oy = 300
+        draw_footer(img, t, 1430)
+        draw_cta(img, t, 1608)
+    else:   # пост 4:5 — окно 1080×1350 с y=340, шрифты чуть меньше
+        oy = 340
         img = base.crop((0, oy, 1080, oy + 1350)).convert("RGBA")
-        draw_texts(img, t, (68, 155, 240), 0.82)
+        draw_texts(img, t, (55, 138, 217), 0.78)
         draw_pills(img, t, -oy)
-        draw_footer(img, t, 1175)
+        draw_footer(img, t, 1084, k=0.8)
+        draw_cta(img, t, 1212, h=64, arrow=42)
     path = os.path.join(OUT, f"boy2_{fmt}_{lang}.png")
     img.convert("RGB").save(path, optimize=True)
     print("Готово:", path)
