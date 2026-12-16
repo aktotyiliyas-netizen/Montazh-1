@@ -53,6 +53,9 @@ PHOTO_END = 2.82      # 0 … PHOTO_END — полноэкранное «фот�
 BROLL = (4.8, 7.6)    # вставка: 3D-анимация — коронку надевают на зуб
 CUTS = [4.8, 7.6, 13.4333]
 CROWN_DIR = os.path.join(OUT_DIR, "_crown")
+BEFORE_IMG = os.path.join(ROOT, "assets", "do.jpg")      # фото ДО (хук)
+AFTER_IMG = os.path.join(ROOT, "assets", "posle.jpg")    # фото ПОСЛЕ (хук)
+WIPE = (1.05, 0.65)                                      # начало и длительность шторки ДО → ПОСЛЕ
 # ===================================================================
 
 YELLOW = (255, 214, 64)
@@ -221,6 +224,67 @@ def broll_bg():
     if "broll" not in _BG:
         _BG["broll"] = _gradient((150, 192, 242), (40, 96, 196), 760, (236, 244, 255), 620)
     return _BG["broll"].copy()
+
+
+PH_W, PH_H, PH_Y = 1000, 720, 735       # карточка ДО/ПОСЛЕ: размер и центр по Y
+
+
+def _load_photo(path):
+    k = ("ph", path)
+    if k not in _cache:
+        im = Image.open(path).convert("RGB")
+        sc = max(PH_W / im.width, PH_H / im.height)
+        im = im.resize((round(im.width * sc), round(im.height * sc)), Image.LANCZOS)
+        x0, y0 = (im.width - PH_W) // 2, (im.height - PH_H) // 2
+        _cache[k] = im.crop((x0, y0, x0 + PH_W, y0 + PH_H))
+    return _cache[k]
+
+
+def before_after(t):
+    """Хук: фото ДО → шторка → ПОСЛЕ, на тёмно-синем фоне."""
+    c = photo_bg()
+    before, after = _load_photo(BEFORE_IMG), _load_photo(AFTER_IMG)
+    u = ease_in_out(prog(t, *WIPE))
+    split = int(PH_W * u)
+    ph = before.copy()
+    if split > 0:
+        ph.paste(after.crop((0, 0, split, PH_H)), (0, 0))
+    # медленный наезд внутри карточки
+    z = 1.0 + 0.06 * prog(t, 0, PHOTO_END)
+    if z > 1.001:
+        cw, ch = PH_W / z, PH_H / z
+        ph = ph.resize((PH_W, PH_H), Image.BICUBIC,
+                       box=((PH_W - cw) / 2, (PH_H - ch) / 2, (PH_W + cw) / 2, (PH_H + ch) / 2))
+    k = ("phmask",)
+    if k not in _cache:
+        m = Image.new("L", (PH_W * 2, PH_H * 2), 0)
+        ImageDraw.Draw(m).rounded_rectangle((0, 0, PH_W * 2 - 1, PH_H * 2 - 1), 72, fill=255)
+        _cache[k] = m.resize((PH_W, PH_H), Image.LANCZOS)
+    ph = ph.convert("RGBA")
+    ph.putalpha(_cache[k])
+    s = 1.06 - 0.06 * ease_out(prog(t, 0, 0.35))
+    paste(c, pill(PH_W + 16, PH_H + 16, WHITE + (255,), r=44), W / 2, PH_Y, 1, s)
+    paste(c, ph, W / 2, PH_Y, 1, s)
+    top, left = PH_Y - PH_H * s / 2, W / 2 - PH_W * s / 2
+    # линия шторки с ручкой
+    if 0 < u < 1:
+        x = left + split * s
+        d = ImageDraw.Draw(c)
+        d.rectangle((x - 4, top, x + 4, top + PH_H * s), fill=WHITE + (255,))
+        d.ellipse((x - 34, PH_Y - 34, x + 34, PH_Y + 34), fill=WHITE + (255,))
+        d.polygon([(x - 8, PH_Y - 13), (x - 22, PH_Y), (x - 8, PH_Y + 13)], fill=BLUE + (255,))
+        d.polygon([(x + 8, PH_Y - 13), (x + 22, PH_Y), (x + 8, PH_Y + 13)], fill=BLUE + (255,))
+    # подписи ДО / ПОСЛЕ
+    a_do = ease_back(prog(t, 0.1, 0.35)) * (1 - prog(t, WIPE[0] + 0.1, 0.25))
+    a_po = ease_back(prog(t, WIPE[0] + WIPE[1] - 0.15, 0.4))
+    for txt, a, col in (("ДО", a_do, RED), ("ПОСЛЕ", a_po, TEAL)):
+        if a > 0.01:
+            lb = label(txt, 50, WHITE, shadow=False)
+            paste(c, pill(lb.width + 6, 84, col + (255,)), left + 40 + lb.width / 2, top + 75, 1, a)
+            paste(c, lb, left + 40 + lb.width / 2, top + 75, 1, a)
+    if a_po > 0:
+        sparkles(c, t - (WIPE[0] + WIPE[1] - 0.2), 1, cy=PH_Y)
+    return c
 
 
 def crown_photo(t):
@@ -510,7 +574,7 @@ def process(frame, t):
     if VIG is None:
         VIG = vignette()
     if t < PHOTO_END:
-        img = crown_photo(t)
+        img = before_after(t)
     elif BROLL[0] <= t < BROLL[1]:
         img = broll(t)
     else:
@@ -570,6 +634,8 @@ def make_sfx(path, dur, sr=48000):
     add(0.0, whoosh(0.35, 0.3))
     add(0.08, pop(0.22))
     add(1.15, pop(0.2))
+    add(WIPE[0] - 0.05, whoosh(WIPE[1] + 0.1, 0.32))   # шторка ДО → ПОСЛЕ
+    add(WIPE[0] + WIPE[1] - 0.1, ding(0.22))
     add(2.05, whoosh(0.35, 0.28))          # зачёркивание
     add(2.80, impact(0.75))
     add(2.82, ding(0.32))
