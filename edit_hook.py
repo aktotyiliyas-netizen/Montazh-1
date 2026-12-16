@@ -226,7 +226,7 @@ def broll_bg():
     return _BG["broll"].copy()
 
 
-PH_W, PH_H, PH_Y = 1000, 720, 735       # карточка ДО/ПОСЛЕ: размер и центр по Y
+PH_W, PH_H, PH_Y = 960, 500, 380        # карточка ДО/ПОСЛЕ над головой врача: размер и центр по Y
 
 
 def _load_photo(path):
@@ -240,9 +240,10 @@ def _load_photo(path):
     return _cache[k]
 
 
-def before_after(t):
-    """Хук: фото ДО → шторка → ПОСЛЕ, на тёмно-синем фоне."""
-    c = photo_bg()
+def before_after(c, t):
+    """Хук: поверх видео (врач говорит) — карточка ДО → шторка → ПОСЛЕ."""
+    if t >= PHOTO_END:
+        return
     before, after = _load_photo(BEFORE_IMG), _load_photo(AFTER_IMG)
     u = ease_in_out(prog(t, *WIPE))
     split = int(PH_W * u)
@@ -284,7 +285,6 @@ def before_after(t):
             paste(c, lb, left + 40 + lb.width / 2, top + 75, 1, a)
     if a_po > 0:
         sparkles(c, t - (WIPE[0] + WIPE[1] - 0.2), 1, cy=PH_Y)
-    return c
 
 
 def crown_photo(t):
@@ -384,7 +384,7 @@ def hook_graphics(c, t):
         return
     out = 1 - ease_in_out(prog(t, HOOK_END - 0.25, 0.25))
     # бейдж сверху
-    p = ease_back(prog(t, 1.15, 0.45))
+    p = ease_back(prog(t, PHOTO_END + 0.1, 0.45))
     if p > 0:
         txt = label(TOP_BADGE, 54, WHITE, shadow=False)
         bg = pill(txt.width + 20, 104, BLUE + (255,))
@@ -573,14 +573,13 @@ def process(frame, t):
     global VIG
     if VIG is None:
         VIG = vignette()
-    if t < PHOTO_END:
-        img = before_after(t)
-    elif BROLL[0] <= t < BROLL[1]:
+    if BROLL[0] <= t < BROLL[1]:
         img = broll(t)
     else:
         img = apply_camera(frame, t).convert("RGBA")
     img = transition(img.convert("RGB"), t).convert("RGBA")
     img.alpha_composite(VIG)
+    before_after(img, t)
     crown_card(img, t)
     hook_graphics(img, t)
     if t >= HOOK_END:
@@ -633,7 +632,7 @@ def make_sfx(path, dur, sr=48000):
 
     add(0.0, whoosh(0.35, 0.3))
     add(0.08, pop(0.22))
-    add(1.15, pop(0.2))
+    add(PHOTO_END + 0.1, pop(0.2))
     add(WIPE[0] - 0.05, whoosh(WIPE[1] + 0.1, 0.32))   # шторка ДО → ПОСЛЕ
     add(WIPE[0] + WIPE[1] - 0.1, ding(0.22))
     add(2.05, whoosh(0.35, 0.28))          # зачёркивание
