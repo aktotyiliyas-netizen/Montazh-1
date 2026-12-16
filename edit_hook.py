@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Монтаж ролика «Цирконий коронка»: динамичный хук + анимированные субтитры.
+"""Монтаж ролика «Цирконий коронка»: хук с фото коронки, 3D-анимация, субтитры.
 
+Сначала один раз отрендерить коронку:  python3 crown_render.py
     python3 edit_hook.py <исходник.MOV>          → out/cirkoniy_hook_subs.mp4
     python3 edit_hook.py <исходник.MOV> preview 1.0 3.2 8.5   → кадры-превью в out/
 
@@ -48,7 +49,10 @@ SUBS = [
 ACCENT = {"49 990", "шірітпейді,", "көгертпейді.", "берік.", "күлкіңізді", "80 000"}
 SUB_Y = 1470          # центр строки субтитров (над интерфейсом Reels)
 HOOK_END = 4.8        # первый монтажный стык исходника
-CUTS = [4.8, 13.4333]
+PHOTO_END = 2.82      # 0 … PHOTO_END — полноэкранное «фото» коронки (хук)
+BROLL = (4.8, 7.6)    # вставка: 3D-анимация — коронку надевают на зуб
+CUTS = [4.8, 7.6, 13.4333]
+CROWN_DIR = os.path.join(OUT_DIR, "_crown")
 # ===================================================================
 
 YELLOW = (255, 214, 64)
@@ -168,7 +172,7 @@ def camera(t):
     s = max(c for c in starts if c <= t)
     z = 1.0 + 0.04 * prog(t, s, 4.0) + 0.08 * (1 - ease_out(prog(t, s, 0.3)))
     for b in BEATS:                                   # punch-in на начале фраз
-        if b <= t < CUTS[1]:
+        if b <= t < CUTS[-1]:
             z += 0.035 + 0.09 * (1 - ease_out(prog(t, b, 0.35)))
     return z, W / 2, H * 0.42, 0, 0
 
@@ -182,6 +186,132 @@ def apply_camera(frame, t):
     x0 = clamp(cx - cx / z + dx, 0, W - cw)
     y0 = clamp(cy - cy / z + dy, 0, H - ch)
     return frame.resize((W, H), Image.BICUBIC, box=(x0, y0, x0 + cw, y0 + ch))
+
+
+# --------------------------- коронка: фото и анимация ----------------
+def crown_sprite(kind, i):
+    k = ("crown", kind, i)
+    if k not in _cache:
+        _cache[k] = Image.open(os.path.join(CROWN_DIR, f"{kind}_{i:03d}.png")).convert("RGBA")
+    return _cache[k]
+
+
+def _gradient(top, bottom, glow_y, glow_col, glow_r):
+    y, x = np.ogrid[:H, :W]
+    v = (y / H)[..., None]
+    img = np.array(top, np.float32) * (1 - v) + np.array(bottom, np.float32) * v
+    img = np.broadcast_to(img, (H, W, 3)).copy()
+    d = np.sqrt(((x - W / 2) / glow_r) ** 2 + ((y - glow_y) / glow_r) ** 2)
+    a = (np.clip(1 - d, 0, 1) ** 2)[..., None]
+    img = img * (1 - a) + np.array(glow_col, np.float32) * a
+    noise = np.random.default_rng(1).normal(0, 1.6, (H, W, 1))   # против полос на градиенте
+    return Image.fromarray(np.clip(img + noise, 0, 255).astype(np.uint8)).convert("RGBA")
+
+
+_BG = {}
+
+
+def photo_bg():
+    if "photo" not in _BG:
+        _BG["photo"] = _gradient((10, 40, 96), (4, 14, 36), 760, (70, 140, 235), 760)
+    return _BG["photo"].copy()
+
+
+def broll_bg():
+    if "broll" not in _BG:
+        _BG["broll"] = _gradient((150, 192, 242), (40, 96, 196), 760, (236, 244, 255), 620)
+    return _BG["broll"].copy()
+
+
+def crown_photo(t):
+    """Хук: студийное фото коронки на весь экран."""
+    c = photo_bg()
+    i = min(int(t * FPS), 143)
+    sp = crown_sprite("photo", i)
+    s = (0.86 + 0.10 * ease_out(prog(t, 0, 2.8))) * (1.12 - 0.12 * ease_out(prog(t, 0, 0.35)))
+    # мягкая тень под коронкой
+    sh = Image.new("RGBA", (700, 160), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).ellipse((60, 40, 640, 120), fill=(0, 0, 0, 150))
+    paste(c, sh.filter(ImageFilter.GaussianBlur(26)), W / 2, 1090, 1, s)
+    float_y = 6 * math.sin(t * 2.4)
+    paste(c, sp, W / 2, 730 + float_y, 1, s * 1.05)
+    # блики-звёздочки на глазури
+    d = ImageDraw.Draw(c)
+    for k, (sx, sy, ph) in enumerate([(-170, -230, 0.3), (210, -120, 1.1), (-60, 60, 1.9)]):
+        a = max(0.0, math.sin((t * 1.6 + ph) * math.pi)) ** 6
+        if a > 0.02:
+            r = 38 * a
+            x, y = W / 2 + sx * s, 730 + sy * s + float_y
+            d.polygon([(x, y - r), (x + r * .18, y - r * .18), (x + r, y), (x + r * .18, y + r * .18),
+                       (x, y + r), (x - r * .18, y + r * .18), (x - r, y), (x - r * .18, y - r * .18)],
+                      fill=(255, 255, 255, int(235 * a)))
+    return c
+
+
+def crown_card(c, t):
+    """После фото: коронка в круглой карточке рядом с новой ценой."""
+    if not (PHOTO_END <= t < HOOK_END):
+        return
+    p = ease_back(prog(t, PHOTO_END + 0.05, 0.4))
+    out = 1 - ease_in_out(prog(t, HOOK_END - 0.25, 0.25))
+    if p <= 0:
+        return
+    k = ("card",)
+    if k not in _cache:
+        r = 165
+        m = Image.new("L", (2 * r * 2, 2 * r * 2), 0)
+        ImageDraw.Draw(m).ellipse((0, 0, 4 * r - 1, 4 * r - 1), fill=255)
+        _cache[k] = (r, m.resize((2 * r, 2 * r), Image.LANCZOS))
+    r, mask = _cache[k]
+    card = Image.new("RGBA", (2 * r + 40, 2 * r + 40), (0, 0, 0, 0))
+    ring = pill(2 * r + 24, 2 * r + 24, WHITE + (255,))
+    inner = _BG.get("photo") or photo_bg()
+    inner = inner.crop((W // 2 - 380, 350, W // 2 + 380, 1110)).resize((2 * r, 2 * r))
+    sp = crown_sprite("photo", min(int(t * FPS), 143)).resize((2 * r + 30, 2 * r + 30), Image.LANCZOS)
+    inner.alpha_composite(sp, (-15, -5))
+    inner.putalpha(mask)
+    card.alpha_composite(inner, (20, 20))
+    cx, cy = W - 205, 640
+    paste(c, ring, cx, cy, out, p)
+    paste(c, card, cx, cy, out, p, rot=8 * (1 - ease_out(prog(t, PHOTO_END, 0.5))))
+
+
+def broll(t):
+    """Вставка: 3D-анимация — циркониевую коронку надевают на подготовленный зуб."""
+    c = broll_bg()
+    i = min(int(round((t - BROLL[0]) * FPS)), 83)
+    sp = crown_sprite("place", i)
+    k = ("fade",)
+    if k not in _cache:                       # низ десны плавно растворяется в фоне
+        a = np.ones((sp.height, sp.width), np.float32)
+        ramp = np.linspace(1, 0, 260) ** 1.5
+        a[-260:] *= ramp[:, None]
+        _cache[k] = Image.fromarray((a * 255).astype(np.uint8))
+    sp = sp.copy()
+    sp.putalpha(Image.fromarray((np.asarray(sp.getchannel("A"), np.float32)
+                                 * np.asarray(_cache[k], np.float32) / 255).astype(np.uint8)))
+    z = 1.0 + 0.06 * prog(t, BROLL[0], 2.8)
+    paste(c, sp, W / 2, 840, 1, z)
+    # «щелчок» посадки: кольцо-волна + звёздочки
+    land = BROLL[0] + 1.25
+    u = prog(t, land, 0.55)
+    if 0 < u < 1:
+        ring = Image.new("RGBA", (900, 900), (0, 0, 0, 0))
+        rr = 120 + 300 * ease_out(u)
+        ImageDraw.Draw(ring).ellipse((450 - rr, 450 - rr * 0.5, 450 + rr, 450 + rr * 0.5),
+                                     outline=(255, 255, 255, int(220 * (1 - u))), width=10)
+        paste(c, ring.filter(ImageFilter.GaussianBlur(2)), W / 2, 700, 1, z)
+        sparkles(c, t - land, 1, cy=640)
+    # подпись над коронкой
+    q = ease_back(prog(t, land + 0.25, 0.4))
+    if q > 0:
+        txt = label("ЦИРКОНИЙ", 50, WHITE, shadow=False)
+        paste(c, pill(txt.width + 10, 92, BLUE + (255,)), W / 2, 470, 1, q)
+        paste(c, txt, W / 2, 470, 1, q)
+        tri = Image.new("RGBA", (60, 40), (0, 0, 0, 0))
+        ImageDraw.Draw(tri).polygon([(0, 0), (60, 0), (30, 34)], fill=BLUE + (255,))
+        paste(c, tri, W / 2, 530, 1, q)
+    return c
 
 
 # --------------------------- графика хука ---------------------------
@@ -232,7 +362,7 @@ SPARK = [(-380, -120, 1.0), (360, -150, 0.8), (-300, 150, 0.7), (400, 110, 0.9),
          (-440, 10, 0.5), (450, -20, 0.6)]
 
 
-def sparkles(c, dt, alpha):
+def sparkles(c, dt, alpha, cy=1340):
     if dt < 0 or dt > 1.4:
         return
     d = ImageDraw.Draw(c)
@@ -241,7 +371,7 @@ def sparkles(c, dt, alpha):
         if k <= 0:
             continue
         r = 46 * s * k
-        x, y = W / 2 + sx * (0.7 + 0.3 * k), 1340 + sy * (0.7 + 0.3 * k)
+        x, y = W / 2 + sx * (0.7 + 0.3 * k), cy + sy * (0.7 + 0.3 * k)
         col = WHITE + (int(255 * k * alpha),)
         d.polygon([(x, y - r), (x + r * .22, y - r * .22), (x + r, y), (x + r * .22, y + r * .22),
                    (x, y + r), (x - r * .22, y + r * .22), (x - r, y), (x - r * .22, y - r * .22)], fill=col)
@@ -280,7 +410,7 @@ def subtitles(c, t):
             im = label(w.upper(), size, col, 7, stroke_col)
             pop = 1 + 0.14 * (1 - ease_out(prog(t, ws, 0.18))) if spoken and active else 1
             imgs.append((im, pop))
-        gap = -14  # компенсация паддинга вокруг слов
+        gap = -2   # компенсация паддинга вокруг слов
         total = sum(im.width * p for im, p in imgs) + gap * (len(imgs) - 1)
         if total > W - 60:   # не влезает — уменьшаем
             k = (W - 60) / total
@@ -295,7 +425,7 @@ def subtitles(c, t):
 
 
 # --------------------------- переходы ------------------------------
-BEATS = [7.6, 10.18]   # начала фраз внутри длинного плана — punch-in + световой блик
+BEATS = [10.18]   # начала фраз внутри длинного плана — punch-in + световой блик
 WHIP = 0.22            # половина длительности whip-перехода на стыках
 
 
@@ -379,8 +509,15 @@ def process(frame, t):
     global VIG
     if VIG is None:
         VIG = vignette()
-    img = transition(apply_camera(frame, t), t).convert("RGBA")
+    if t < PHOTO_END:
+        img = crown_photo(t)
+    elif BROLL[0] <= t < BROLL[1]:
+        img = broll(t)
+    else:
+        img = apply_camera(frame, t).convert("RGBA")
+    img = transition(img.convert("RGB"), t).convert("RGBA")
     img.alpha_composite(VIG)
+    crown_card(img, t)
     hook_graphics(img, t)
     if t >= HOOK_END:
         corner_tag(img, t)
@@ -439,6 +576,8 @@ def make_sfx(path, dur, sr=48000):
     for cut in CUTS:
         add(cut - 0.25, whoosh(0.45, 0.3))
     add(HOOK_END + 0.4, pop(0.15))
+    add(BROLL[0] + 1.22, impact(0.35))      # коронка «садится» на зуб
+    add(BROLL[0] + 1.25, ding(0.22))
     for b in BEATS:
         add(b - 0.12, whoosh(0.3, 0.2))
         add(b, pop(0.14))
@@ -451,9 +590,11 @@ def make_sfx(path, dur, sr=48000):
 
 
 # --------------------------- рендер --------------------------------
+# HDR → SDR, лёгкое шумоподавление, цвет, резкость
 TONEMAP = ("zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
-           "zscale=t=bt709:m=bt709:r=tv,format=yuv420p,eq=gamma=1.28:contrast=1.06:saturation=1.12,"
-           f"scale={W}:{H},format=rgb24")
+           "zscale=t=bt709:m=bt709:r=tv,format=yuv420p,hqdn3d=1.2:1.0:4:4,"
+           "eq=gamma=1.28:contrast=1.07:saturation=1.14,"
+           f"scale={W}:{H}:flags=lanczos,unsharp=5:5:0.55:3:3:0.0,format=rgb24")
 
 
 def probe_duration(src):
@@ -484,7 +625,7 @@ def main(src):
     enc = subprocess.Popen([
         "ffmpeg", "-v", "error", "-y",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-        "-c:v", "libx264", "-preset", "slow", "-crf", "17", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "slow", "-crf", "15", "-profile:v", "high", "-tune", "film", "-pix_fmt", "yuv420p",
         "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", tmp],
         stdin=subprocess.PIPE)
     for i, fr in enumerate(read_frames(src)):
@@ -497,7 +638,7 @@ def main(src):
     subprocess.run([
         "ffmpeg", "-v", "error", "-y", "-i", tmp, "-i", src, "-i", sfx,
         "-filter_complex",
-        "[1:a]aresample=48000,highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=5:release=80,"
+        "[1:a]aresample=48000,highpass=f=70,afftdn=nf=-28,equalizer=f=3500:t=q:w=1.2:g=2.5,acompressor=threshold=-20dB:ratio=3:attack=5:release=80,"
         "loudnorm=I=-15:TP=-1.5:LRA=9,aresample=48000[v];[2:a]aresample=48000,volume=0.9[s];"
         "[v][s]amix=inputs=2:normalize=0:duration=longest[a]",
         "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
