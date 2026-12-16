@@ -829,10 +829,10 @@ def render_frame_photo(t, lang):
 class ClinicReader:
     """Последовательно читает кадры видео клиники 1080x1920 @30fps (с учётом поворота)."""
 
-    def __init__(self, path, start):
+    def __init__(self, path, start, grade="eq=saturation=1.08:contrast=1.04"):
         self.proc = subprocess.Popen(
             ["ffmpeg", "-loglevel", "error", "-ss", str(start), "-i", path, "-vf",
-             f"fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},eq=saturation=1.08:contrast=1.04",
+             f"fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},{grade}",
              "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
         self.last = None
 

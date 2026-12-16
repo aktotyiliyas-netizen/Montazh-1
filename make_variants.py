@@ -17,7 +17,7 @@ import sys
 import wave
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 import make_sevoran as S
 from make_sevoran import (W, H, FPS, NAVY, VIOLET, VIOLET_D, YELLOW, CORAL, WHITE, NIGHT_TOP,
@@ -234,6 +234,43 @@ def music_dombyra(path, dur, drop=3.0, whooshes=()):
             m.add(t0, pad([r * 2, r * 3], beat * 4), 0.05)
     m.whooshes(whooshes, 0.2)
     m.save(path, drive=1.4)
+
+
+def music_warm(path, dur, drop=3.0, whooshes=()):
+    """Тёплый акустический: фортепиано + гитарный перебор, мягкий шейкер, 88 BPM (Fmaj7–C/E–Dm7–B♭)."""
+    m = Mix(dur)
+    beat, bars = grid(dur, 88, drop)
+    chords = [[174.61, 220.0, 261.63, 329.63], [164.81, 196.0, 261.63, 329.63],
+              [146.83, 174.61, 220.0, 261.63], [116.54, 174.61, 233.08, 293.66]]
+    mel = [659.25, 587.33, 523.25, 440.0, 523.25, 587.33, 523.25, 466.16]
+
+    def piano(f, d=2.0, amp=1.0):
+        s_, a = _env(int(d * SR), 0.004)
+        x = (np.sin(2 * np.pi * f * s_) + 0.4 * np.sin(2 * np.pi * 2 * f * s_) * np.exp(-s_ * 3)
+             + 0.15 * np.sin(2 * np.pi * 3 * f * s_) * np.exp(-s_ * 5))
+        return amp * a * x * np.exp(-s_ * 1.4)
+
+    for b, t0 in bars:
+        ch = chords[b % 4]
+        on = t0 >= drop
+        m.add(t0, piano(ch[0] / 2, 3.0, 0.22))
+        for j, f in enumerate(ch[1:]):
+            m.add(t0 + 0.01 * j, piano(f, 2.6, 0.08), pan=-0.2 + 0.2 * j)
+        pattern = [0, 2, 1, 3, 2, 1, 3, 2]                      # перебор восьмыми
+        for e, idx in enumerate(pattern):
+            m.add(t0 + e * beat / 2, pluck(ch[idx] * 2, 0.8, decay=3, harm=5, bright=2), 0.07, pan=0.35)
+        if on:
+            m.add(t0 + 2 * beat, piano(mel[(b * 2) % 8] , 1.6, 0.10), pan=-0.1)
+            m.add(t0 + 3.5 * beat, piano(mel[(b * 2 + 1) % 8], 1.2, 0.08), pan=-0.1)
+            for k in range(4):
+                if k % 2 == 0:
+                    m.add(t0 + k * beat, kick(0.3, 48, 50, 12), 0.35)
+                else:
+                    m.add(t0 + k * beat, noise(0.12, 30, hp=3, lp=2), 0.07)
+                for h in range(2):
+                    m.add(t0 + (k + h / 2) * beat, noise(0.06, 55, hp=2), 0.03, pan=0.5)
+    m.whooshes(whooshes, 0.1)
+    m.save(path, lowpass=2, drive=1.1)
 
 
 STYLES = {"lullaby": music_lullaby, "lofi": music_lofi, "dynamic": music_dynamic, "dombyra": music_dombyra}
@@ -614,6 +651,257 @@ def render_calm_makets():
     print("Макеты: out/sevoran_calm_post_*.png, out/sevoran_calm_story_*.png")
 
 
+# ===== «WARM»: анимация в цветах фото (крем, карамель, какао) + видео клиники =====
+CREAM, LINEN, PEACH = (248, 240, 233), (229, 216, 203), (230, 196, 170)
+CARAMEL, TERRA, COCOA, ROSE = (202, 146, 108), (178, 108, 74), (94, 67, 52), (205, 125, 120)
+WARM_GRADE = "colorbalance=rs=0.06:gs=0.02:bs=-0.07:rm=0.04:bm=-0.05,eq=saturation=0.92:contrast=1.03:brightness=0.02"
+
+WARM = {
+    "kz": {
+        "label": "ASYLBER DENTAL · Шымкент",
+        "hook": ["Тіс емдеу", "енді қорқынышты емес"],
+        "sev": ["Севоран —", "жеңіл ұйқы,", "жайлы емдеу"],
+        "sev_sub": "маска арқылы берілетін ингаляциялық наркоз",
+        "clinic_label": "Біздің клиникада · нақты емдеу",
+        "caps": ["Бала маска арқылы ұйықтайды", "Дәрігер мен анестезиолог — бірге", "Бір ұйқыда — бірнеше тіс"],
+        "cta": ["Балаңыздың тісін", "қамқорлықпен емдейік"],
+    },
+    "ru": {
+        "label": "ASYLBER DENTAL · Шымкент",
+        "hook": ["Лечить зубы", "больше не страшно"],
+        "sev": ["Севоран —", "лёгкий сон,", "бережное лечение"],
+        "sev_sub": "ингаляционный наркоз через маску",
+        "clinic_label": "В нашей клинике · реальное лечение",
+        "caps": ["Малыш засыпает через маску", "Врач и анестезиолог — вместе", "За один сон — несколько зубов"],
+        "cta": ["Позаботимся", "о зубках малыша"],
+    },
+}
+_wm = {}
+
+
+def warm_bg(t):
+    if "bg" not in _wm:
+        _wm["bg"] = S.grad((252, 246, 240), (240, 228, 216))
+    c = _wm["bg"].copy()
+    lay = Image.new("RGBA", (W // 4, H // 4), (0, 0, 0, 0))
+    d = ImageDraw.Draw(lay)
+    for x, y, r, col, ph in [(150, 300, 230, PEACH, 0), (950, 700, 260, LINEN, 1.5), (120, 1400, 220, ROSE, 3.0),
+                             (980, 1650, 240, PEACH, 4.2)]:
+        x += 50 * math.sin(t * 0.5 + ph)
+        y += 60 * math.cos(t * 0.4 + ph)
+        d.ellipse(((x - r) / 4, (y - r) / 4, (x + r) / 4, (y + r) / 4), fill=col + (70 if col != ROSE else 35,))
+    c.alpha_composite(lay.filter(ImageFilter.GaussianBlur(16)).resize((W, H), Image.BILINEAR))
+    return c
+
+
+def arch_mask(w, h, ss=2):
+    m = Image.new("L", (w * ss, h * ss), 0)
+    d = ImageDraw.Draw(m)
+    d.rounded_rectangle((0, w * ss // 2, w * ss - 1, h * ss - 1), 56 * ss, fill=255)
+    d.ellipse((0, 0, w * ss - 1, w * ss - 1), fill=255)
+    return m.resize((w, h), Image.LANCZOS)
+
+
+def arch_frame(w, h, border=16):
+    key = ("frame", w, h)
+    if key not in _wm:
+        pad = 60
+        big = arch_mask(w + 2 * border, h + 2 * border)
+        sh = Image.new("L", (w + 2 * border + 2 * pad, h + 2 * border + 2 * pad), 0)
+        sh.paste(big, (pad, pad + 18))
+        sh = sh.filter(ImageFilter.GaussianBlur(22)).point(lambda v: int(v * 0.35))
+        img = Image.new("RGBA", sh.size, COCOA + (0,))
+        img.putalpha(sh)
+        white = Image.new("RGBA", big.size, (255, 252, 248, 0))
+        white.putalpha(big)
+        img.alpha_composite(white, (pad, pad))
+        _wm[key] = (img, arch_mask(w, h), pad + border)
+    return _wm[key]
+
+
+def framed(c, img, cx, cy, w, h, zoom, focus, a=1.0, scale=1.0):
+    frame, mask, off = arch_frame(w, h)
+    lay = frame.copy()
+    ph = cover(img, w, h, zoom=zoom, focus=focus)
+    ph.putalpha(mask)
+    lay.alpha_composite(ph, (off, off))
+    paste(c, lay, cx, cy, a, scale)
+
+
+def rounded_video(c, fr, cx, cy, w, h, a=1.0, scale=1.0):
+    key = ("rv", w, h)
+    if key not in _wm:
+        m = Image.new("L", (w * 2, h * 2), 0)
+        ImageDraw.Draw(m).rounded_rectangle((0, 0, w * 2 - 1, h * 2 - 1), 110, fill=255)
+        _wm[key] = m.resize((w, h), Image.LANCZOS)
+    lay = Image.new("RGBA", (w + 32, h + 32), (0, 0, 0, 0))
+    paste(lay, round_box(w + 32, h + 32, 70, (255, 252, 248, 255), shadow=False), 0, 0, center=False)
+    v = cover(fr, w, h, focus=(0.5, 0.42))
+    v.putalpha(_wm[key])
+    lay.alpha_composite(v, (16, 16))
+    sh = round_box(w + 32, h + 32, 70, (0, 0, 0, 0))
+    paste(c, sh, cx, cy, a, scale)
+    paste(c, lay, cx, cy, a, scale)
+
+
+def reveal(c, text, size, col, cx, cy, p, weight="Bold"):
+    """Текст «поднимается» из-под невидимой маски."""
+    if p <= 0:
+        return
+    im = text_img(text, size, col, weight)
+    lay = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    lay.alpha_composite(im, (0, int((1 - ease_out(p)) * im.height)))
+    paste(c, lay, cx, cy, clamp(p * 2))
+
+
+def underline(c, cx, cy, width, p, col=CARAMEL, thick=9):
+    if p <= 0:
+        return
+    pts = [(cx - width / 2 + width * u, cy + 7 * math.sin(u * math.pi * 2.2)) for u in np.linspace(0, ease_in_out(p), 40)]
+    lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if len(pts) > 1:
+        ImageDraw.Draw(lay).line(pts, fill=col + (255,), width=thick, joint="curve")
+    c.alpha_composite(lay)
+
+
+def line_moon(c, cx, cy, p, t, r=110):
+    """Линейная луна и звёзды «рисуются» тонкой линией."""
+    if p <= 0:
+        return
+    s = 2
+    n = r * 4
+    lay = Image.new("RGBA", (n * s, n * s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(lay)
+    o = n * s / 2
+    end = 360 * ease_in_out(p)
+    d.arc((o - r * s, o - r * s, o + r * s, o + r * s), 60, 60 + end * 0.72, fill=CARAMEL + (255,), width=7 * s)
+    if p > 0.5:
+        d.arc((o - r * 0.55 * s, o - r * 1.05 * s, o + r * 1.25 * s, o + r * 0.75 * s), 105,
+              105 + 150 * ease_in_out((p - 0.5) * 2), fill=CARAMEL + (255,), width=7 * s)
+    for k, (dx, dy, sr) in enumerate([(1.5, -0.9, 22), (1.9, -0.1, 14), (1.25, 0.55, 12)]):
+        q = clamp((p - 0.4 - k * 0.15) / 0.3)
+        if q > 0:
+            tw = 0.75 + 0.25 * math.sin(t * 4 + k)
+            S.sparkle(d, o + dx * r * s * 0.8, o + dy * r * s, sr * s * q * tw, ROSE + (255,))
+    paste(c, lay.resize((n, n), Image.LANCZOS), cx, cy)
+
+
+def curtain(c, t, tc, col=PEACH, d=0.35):
+    """Тёплая «шторка»: панель поднимается снизу, закрывает кадр и уходит вверх."""
+    if tc - d < t < tc:
+        h = int(H * ease_in_out(prog(t, tc - d, d)))
+        c.alpha_composite(Image.new("RGBA", (W, h), col + (255,)), (0, H - h))
+    elif tc <= t < tc + d:
+        h = int(H * (1 - ease_in_out(prog(t, tc, d))))
+        if h > 0:
+            c.alpha_composite(Image.new("RGBA", (W, h), col + (255,)), (0, 0))
+
+
+def warm_label(c, text, y, a, col=TERRA):
+    tw = int(font(32, "SemiBold").getlength(text)) + 70
+    paste(c, round_box(tw, 66, 33, (255, 252, 248, 235), shadow=False), W / 2, y, a)
+    paste(c, text_img(text, 32, col, "SemiBold"), W / 2, y - 4, a)
+
+
+def render_warm(lang):
+    tx, wm = TEXTS[lang], WARM[lang]
+    calm_img()
+    TA, TB = 3.4, 6.6
+    seg = S.clinic_len()
+    TC = TB + seg
+    dur = TC + 4.6
+    reader = S.ClinicReader(os.path.join(ROOT, S.CLINIC_VIDEO), S.CLINIC_VIDEO_IN, grade=WARM_GRADE)
+    cap_len = seg / len(wm["caps"])
+
+    def frame(t):
+        if t < TA:                                         # 1) фото в арке + крючок
+            c = warm_bg(t)
+            a = ease_out(prog(t, 0.0, 0.6))
+            reveal(c, wm["label"], 32, TERRA, W / 2, 150, prog(t, 0.1, 0.5), "SemiBold")
+            sz1 = fit(wm["hook"][0], 100)
+            sz2 = fit(wm["hook"][1], 86)
+            reveal(c, wm["hook"][0], sz1, COCOA, W / 2, 270, prog(t, 0.25, 0.55))
+            reveal(c, wm["hook"][1], sz2, TERRA, W / 2, 385, prog(t, 0.45, 0.55))
+            underline(c, W / 2, 445, font(sz2, "Bold").getlength(wm["hook"][1]) * 0.9, prog(t, 0.9, 0.6))
+            framed(c, _calm["img"], W / 2, 1150 + (1 - a) * 120, 800, 1120,
+                   1.05 + 0.1 * ease_in_out(prog(t, 0, TA)), CALM_FOCUS, a)
+        elif t < TB:                                       # 2) Севоран — лёгкий сон
+            c = warm_bg(t)
+            u = t - TA
+            for k, line in enumerate(wm["sev"]):
+                col = TERRA if k == 0 else COCOA
+                reveal(c, line, fit(line, 112), col, W / 2, 520 + k * 140, prog(u, 0.15 + k * 0.22, 0.55))
+            underline(c, W / 2, 1000, 520, prog(u, 1.0, 0.6), ROSE)
+            reveal(c, wm["sev_sub"], fit(wm["sev_sub"], 42, "Medium", W - 160), COCOA, W / 2, 1080,
+                   prog(u, 1.1, 0.5), "Medium")
+            line_moon(c, W / 2, 1400, prog(u, 0.6, 1.6), t)
+        elif t < TC:                                       # 3) видео клиники в рамке
+            c = warm_bg(t)
+            fr = reader.next()
+            u = t - TB
+            a = ease_out(prog(u, 0, 0.5)) * (1 - ease_in_out(prog(t, TC - 0.35, 0.3)))
+            warm_label(c, wm["clinic_label"], 175, a)
+            rounded_video(c, fr, W / 2, 880, 900, 1240, a, 0.94 + 0.06 * ease_out(prog(u, 0, 0.6)))
+            k = min(len(wm["caps"]) - 1, int(u // cap_len))
+            cu = u - k * cap_len
+            cap = wm["caps"][k]
+            out = 1 - ease_in_out(prog(cu, cap_len - 0.3, 0.3))
+            lines = wrap(cap, 60, W - 140, "Bold")
+            for j, ln in enumerate(lines):
+                reveal(c, ln, 60, COCOA, W / 2, 1610 + j * 74 - (len(lines) - 1) * 37, prog(cu, 0.1 + j * 0.1, 0.45) * out)
+            underline(c, W / 2, 1610 + len(lines) * 37 + 16, 260, prog(cu, 0.45, 0.5) * out, CARAMEL, 7)
+            # точки-индикатор
+            for j in range(len(wm["caps"])):
+                col = TERRA if j == k else LINEN
+                paste(c, round_box(16 if j != k else 44, 16, 8, col + (255,), shadow=False),
+                      W / 2 + (j - 1) * 50, 1765, a)
+        else:                                              # 4) призыв
+            c = warm_bg(t)
+            u = t - TC
+            reveal(c, wm["label"], 32, TERRA, W / 2, 150, prog(u, 0.1, 0.5), "SemiBold")
+            reveal(c, wm["cta"][0], fit(wm["cta"][0], 92), COCOA, W / 2, 260, prog(u, 0.2, 0.5))
+            reveal(c, wm["cta"][1], fit(wm["cta"][1], 92), TERRA, W / 2, 370, prog(u, 0.35, 0.5))
+            a = ease_out(prog(u, 0.2, 0.6))
+            framed(c, _calm["img"], W / 2, 820, 520, 700, 1.25, (0.62, 0.45), a, 0.9 + 0.1 * a)
+            p = ease_back(prog(u, 0.7, 0.6))
+            if p > 0:
+                pulse = 1 + 0.035 * math.sin(u * 2 * math.pi * 1.4) * prog(u, 1.3, 0.3)
+                paste(c, round_box(720, 150, 75, TERRA + (255,)), W / 2, 1330, clamp(p), p * pulse)
+                paste(c, text_img(tx["button"], fit(tx["button"], 58, "ExtraBold", 600), WHITE, "ExtraBold"),
+                      W / 2, 1325, clamp(p), p * pulse)
+                # блик по кнопке
+                sx = -400 + 1200 * ((u * 0.6) % 1)
+                if p >= 0.99:
+                    gl = Image.new("RGBA", (720, 150), (0, 0, 0, 0))
+                    ImageDraw.Draw(gl).polygon([(sx, 0), (sx + 60, 0), (sx - 20, 150), (sx - 80, 150)],
+                                               fill=(255, 255, 255, 70))
+                    m = Image.new("L", (720 * 2, 300), 0)
+                    ImageDraw.Draw(m).rounded_rectangle((0, 0, 1439, 299), 150, fill=255)
+                    gl.putalpha(Image.fromarray(np.minimum(np.array(gl.getchannel("A")),
+                                                           np.array(m.resize((720, 150))))))
+                    paste(c, gl, W / 2, 1330, 1.0, pulse)
+            a2 = ease_out(prog(u, 1.0, 0.5))
+            y = 1470
+            for line, sz, wt, col in ((S.CLINIC_NAME, 50, "ExtraBold", TERRA), (tx["address"], 38, "Medium", COCOA),
+                                      (S.CLINIC_PHONE, 44, "Bold", TERRA)):
+                if line:
+                    paste(c, text_img(line, sz, col, wt), W / 2, y + (1 - a2) * 30, a2)
+                    y += sz + 22
+        curtain(c, t, TA, PEACH)
+        curtain(c, t, TB, LINEN)
+        curtain(c, t, TC, PEACH)
+        disclaimer(c, tx, col=COCOA + (170,))
+        return c
+
+    encode(os.path.join(OUT_DIR, f"sevoran_warm_{lang}.mp4"), dur, frame, music_warm, TA, (TA, TB, TC),
+           clinic_at=TB, clinic_len_=seg)
+    reader.close()
+
+
+def fit(text, size, weight="Bold", max_w=W - 120):
+    return S.fit_size(text, size, max_w, weight)
+
+
 # ============================ КРЮЧКИ A/B ============================
 HOOKS_KZ = {
     "A": ([["Бала", "жыламайды,"], ["сіз", "уайымдамайсыз"]], {"жыламайды,"}),
@@ -670,6 +958,11 @@ if __name__ == "__main__":
             render_slides(lg)
     if what in ("calm_maket", "all"):
         render_calm_makets()
+    if what in ("warm", "all"):
+        for lg in langs:
+            render_warm(lg)
+    if what.startswith("wprev"):
+        pass
     if what in ("hooks", "all"):
         render_hooks()
     if what.startswith("preview_"):      # preview_short kz 1 3 6
