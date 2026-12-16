@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-FONT = os.path.join(ROOT, "fonts", "MontserratAlternates-{}.ttf")   # {} = насыщенность
+FONT = os.path.join(ROOT, "fonts", "Geologica.ttf")
 OUT_DIR = os.path.join(ROOT, "out")
 W, H, FPS = 1080, 1920, 30
 
@@ -88,7 +88,8 @@ _fonts = {}
 def font(size, weight="ExtraBold"):
     k = (size, weight)
     if k not in _fonts:
-        f = ImageFont.truetype(FONT.format(weight), size)
+        f = ImageFont.truetype(FONT, size)
+        f.set_variation_by_name(weight)
         _fonts[k] = f
     return _fonts[k]
 
@@ -274,8 +275,8 @@ def subtitles(c, t):
         for w, ws, we in ph:
             active = ws <= t < we + (0.1 if (w, ws, we) == ph[-1] else 0)
             spoken = t >= ws
-            # ақ-қара: обычные слова белые с чёрной обводкой, текущее слово — чёрное с белой
-            col, stroke_col = ((0, 0, 0), WHITE) if active else (WHITE, (0, 0, 0))
+            # белые слова с чёрной обводкой, текущее слово — жёлтое
+            col, stroke_col = (YELLOW, (0, 0, 0)) if active else (WHITE, (0, 0, 0))
             im = label(w.upper(), size, col, 7, stroke_col)
             pop = 1 + 0.14 * (1 - ease_out(prog(t, ws, 0.18))) if spoken and active else 1
             imgs.append((im, pop))

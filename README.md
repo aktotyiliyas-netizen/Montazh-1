@@ -10,7 +10,7 @@
 python3 make_video.py
 ```
 
-Шрифт Montserrat, Montserrat Alternates и Rubik (лицензия OFL, `fonts/`). Музыка синтезируется скриптом — без авторских прав.
+Шрифт Montserrat, Montserrat Alternates, Rubik и Geologica (лицензия OFL, `fonts/`). Музыка синтезируется скриптом — без авторских прав.
 
 ## Цирконий коронка: хук и субтитры
 
