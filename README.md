@@ -79,3 +79,8 @@ python3 make_variants.py all        # или: music | short | qa | hooks | forma
 Шаблон `assets/boy2_template.jpg`: фото, плашки и иконки оригинала, заменены тексты (kz/ru),
 добавлена плашка с ASYLBEK DENTAL, адресом и предупреждением.
 `python3 make_boy2.py` → `out/boy2_story_{kz,ru}.png` (1080×1920), `out/boy2_post_{kz,ru}.png` (1080×1350).
+
+### Макет «девочка с игрушечным зубом» (`make_girl.py`)
+Шаблон `assets/girl_tooth_template.jpg`: фото, стеклянные плашки и иконки оригинала, заменены тексты (kz/ru),
+добавлены ASYLBEK DENTAL, адрес, кнопка «Тегін консультацияға жазылыңыз» со стрелкой и предупреждение.
+`python3 make_girl.py` → `out/girl_square_*.png` (1080×1080), `out/girl_post_*.png` (1080×1350), `out/girl_story_*.png` (1080×1920).
