@@ -23,7 +23,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 # ============================ НАСТРОЙКИ ============================
-CLINIC_NAME = "ASYLBER DENTAL"   # пусто = не показывать
+CLINIC_NAME = "ASYLBEK DENTAL"   # пусто = не показывать
 CLINIC_PHONE = ""       # например "+7 700 000 00 00" — пусто = не показывать
 PRICE = ""              # например "45 000 ₸" — пусто = не показывать
 
