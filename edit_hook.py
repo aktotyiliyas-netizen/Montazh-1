@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-FONT = os.path.join(ROOT, "fonts", "Montserrat.ttf")
+FONT = os.path.join(ROOT, "fonts", "Rubik.ttf")
 OUT_DIR = os.path.join(ROOT, "out")
 W, H, FPS = 1080, 1920, 30
 
@@ -32,13 +32,13 @@ SUBS = [
     [("енді", 2.12, 2.40), ("небәрі", 2.40, 2.82)],
     [("49 990", 2.82, 3.86), ("теңге!", 3.86, 4.70)],
     [("Цирконий", 4.90, 5.66), ("коронка", 5.66, 6.10)],
-    [("тісіңізді", 6.10, 6.70), ("іштен", 6.70, 6.88)],
+    [("тісіңізді", 6.10, 6.70), ("ішінен", 6.70, 6.88)],
     [("шірітпейді,", 6.88, 7.50)],
     [("Деснаңызды", 7.60, 8.34)],
     [("уақыт", 8.34, 8.66), ("өте келе", 8.66, 9.02)],
     [("қызартып,", 9.02, 9.44), ("көгертпейді.", 9.44, 10.10)],
     [("Өзіңіздің", 10.18, 11.08), ("тісіңіздей", 11.08, 11.50)],
-    [("табиғи", 11.50, 11.75), ("көрінеді,", 11.75, 12.00)],
+    [("көрінеді,", 11.50, 12.00)],
     [("ағзаға", 12.00, 12.68), ("берік.", 12.68, 13.10)],
     [("Бүгінгі", 13.30, 14.00), ("емес,", 14.00, 14.30)],
     [("бірнеше", 14.38, 14.90), ("жылдан", 14.90, 15.24), ("кейінгі", 15.24, 15.46)],
@@ -54,6 +54,7 @@ CUTS = [4.8, 13.4333]
 YELLOW = (255, 214, 64)
 RED = (255, 72, 72)
 TEAL = (20, 184, 166)
+BLUE = (30, 110, 220)      # цвет кресла из видео
 WHITE = (255, 255, 255)
 DARK = (14, 22, 38)
 
@@ -166,8 +167,9 @@ def camera(t):
     starts = [HOOK_END] + CUTS[1:]
     s = max(c for c in starts if c <= t)
     z = 1.0 + 0.04 * prog(t, s, 4.0) + 0.08 * (1 - ease_out(prog(t, s, 0.3)))
-    if 10.18 <= t < CUTS[1]:
-        z += 0.06 * ease_out(prog(t, 10.18, 0.25))   # акцент на «өзіңіздің тісіңіздей»
+    for b in BEATS:                                   # punch-in на начале фраз
+        if b <= t < CUTS[1]:
+            z += 0.035 + 0.09 * (1 - ease_out(prog(t, b, 0.35)))
     return z, W / 2, H * 0.42, 0, 0
 
 
@@ -191,7 +193,7 @@ def hook_graphics(c, t):
     p = ease_back(prog(t, 1.15, 0.45))
     if p > 0:
         txt = label(TOP_BADGE, 54, WHITE, shadow=False)
-        bg = pill(txt.width + 20, 104, TEAL + (255,))
+        bg = pill(txt.width + 20, 104, BLUE + (255,))
         paste(c, bg, W / 2, 300, out, p)
         paste(c, txt, W / 2, 300, out, p)
     # старая цена
@@ -215,7 +217,7 @@ def hook_graphics(c, t):
         s = ease_back(pn, 3.0)
         lab = label("НЕБӘРІ", 66, WHITE, 5, (0, 0, 0))
         paste(c, lab, W / 2, 1215, out, s)
-        price = label(NEW_PRICE, 210, YELLOW, 10, (0, 0, 0))
+        price = label(NEW_PRICE, 210, BLUE, 12, WHITE, weight="Black")
         fit = min(1.0, (W - 20) / price.width)        # длинная цена — уменьшаем под ширину кадра
         pulse = 1 + 0.03 * math.sin((t - 3.3) * 10) * prog(t, 3.3, 0.2)
         paste(c, price, W / 2, 1365, out, s * pulse * fit, rot=-3 * (1 - ease_out(pn)))
@@ -240,7 +242,7 @@ def sparkles(c, dt, alpha):
             continue
         r = 46 * s * k
         x, y = W / 2 + sx * (0.7 + 0.3 * k), 1340 + sy * (0.7 + 0.3 * k)
-        col = YELLOW + (int(255 * k * alpha),)
+        col = WHITE + (int(255 * k * alpha),)
         d.polygon([(x, y - r), (x + r * .22, y - r * .22), (x + r, y), (x + r * .22, y + r * .22),
                    (x, y + r), (x - r * .22, y + r * .22), (x - r, y), (x - r * .22, y - r * .22)], fill=col)
 
@@ -250,8 +252,8 @@ def corner_tag(c, t):
     p = ease_back(prog(t, HOOK_END + 0.4, 0.5))
     if p <= 0:
         return
-    txt = label(f"{TOP_BADGE.capitalize()} • {NEW_PRICE}", 44, DARK, weight="Bold", shadow=False)
-    bg = pill(txt.width + 10, 86, YELLOW + (240,))
+    txt = label(f"{TOP_BADGE.capitalize()} • {NEW_PRICE}", 44, WHITE, weight="Bold", shadow=False)
+    bg = pill(txt.width + 10, 86, BLUE + (245,))
     paste(c, bg, W / 2, 285, 1, p)
     paste(c, txt, W / 2, 285, 1, p)
 
@@ -280,7 +282,7 @@ def subtitles(c, t):
             im = label(w.upper(), size, col, 7, (0, 0, 0))
             pop = 1 + 0.14 * (1 - ease_out(prog(t, ws, 0.18))) if spoken and active else 1
             imgs.append((im, pop))
-        gap = -28  # компенсация паддинга вокруг слов
+        gap = -14  # компенсация паддинга вокруг слов
         total = sum(im.width * p for im, p in imgs) + gap * (len(imgs) - 1)
         if total > W - 60:   # не влезает — уменьшаем
             k = (W - 60) / total
@@ -292,6 +294,67 @@ def subtitles(c, t):
             paste(c, im, x + im.width * pop / 2, SUB_Y, a_out * clamp(a_in * 1.5), a_in * pop)
             x += im.width * pop + gap
         break
+
+
+# --------------------------- переходы ------------------------------
+BEATS = [7.6, 10.18]   # начала фраз внутри длинного плана — punch-in + световой блик
+WHIP = 0.22            # половина длительности whip-перехода на стыках
+
+
+def hblur(img, k):
+    """Горизонтальный «смаз» движения."""
+    if k < 2:
+        return img
+    return img.resize((max(8, int(W / k)), H), Image.BILINEAR).resize((W, H), Image.BILINEAR)
+
+
+def transition(img, t):
+    for cut in CUTS:
+        if cut - WHIP <= t < cut:              # уезжает влево
+            u = (t - (cut - WHIP)) / WHIP
+            off, k = -W * u ** 3 * 0.6, 1 + 40 * u ** 2
+        elif cut <= t < cut + WHIP:            # приезжает справа
+            u = 1 - (t - cut) / WHIP
+            off, k = W * u ** 3 * 0.6, 1 + 40 * u ** 2
+        else:
+            continue
+        arr = np.roll(np.asarray(img), int(off), axis=1)
+        return hblur(Image.fromarray(arr), k)
+    for b in BEATS:                            # лёгкий смаз на punch-in
+        u = 1 - prog(t, b, 0.15)
+        if b <= t and u > 0:
+            z = img.resize((W // 2, H // 2), Image.BILINEAR).resize((W, H), Image.BILINEAR)
+            return Image.blend(img, z, 0.6 * u)
+    return img
+
+
+def _leak():
+    y, x = np.ogrid[:H, :W]
+    out = np.zeros((H, W, 4), np.float32)
+    for cx, cy, r, col in [(0.1, 0.2, 0.55, (255, 170, 80)), (0.9, 0.75, 0.5, (90, 150, 255))]:
+        d = np.sqrt(((x / W - cx) / r) ** 2 + ((y / H - cy) / (r * W / H)) ** 2)
+        a = np.clip(1 - d, 0, 1) ** 2
+        for i in range(3):
+            out[..., i] = np.maximum(out[..., i], col[i] * (a > 0))
+        out[..., 3] = np.maximum(out[..., 3], a * 200)
+    return Image.fromarray(out.astype(np.uint8), "RGBA")
+
+
+LEAK = None
+
+
+def light_leak(c, t):
+    global LEAK
+    for b in BEATS + CUTS + [0.0]:
+        k = math.sin(math.pi * prog(t, b - 0.05, 0.6))
+        if k > 0.01:
+            if LEAK is None:
+                LEAK = _leak()
+            lk = LEAK.copy()
+            lk.putalpha(lk.getchannel("A").point(lambda v: int(v * k)))
+            shift = int((prog(t, b - 0.05, 0.6) - 0.5) * 300)
+            c.alpha_composite(lk, (shift, 0) if shift >= 0 else (0, 0), (0, 0) if shift >= 0 else (-shift, 0))
+            return
 
 
 # --------------------------- кадр целиком --------------------------
@@ -318,13 +381,14 @@ def process(frame, t):
     global VIG
     if VIG is None:
         VIG = vignette()
-    img = apply_camera(frame, t).convert("RGBA")
+    img = transition(apply_camera(frame, t), t).convert("RGBA")
     img.alpha_composite(VIG)
     hook_graphics(img, t)
     if t >= HOOK_END:
         corner_tag(img, t)
     subtitles(img, t)
     cut_flash(img, t)
+    light_leak(img, t)
     return img.convert("RGB")
 
 
@@ -377,6 +441,9 @@ def make_sfx(path, dur, sr=48000):
     for cut in CUTS:
         add(cut - 0.25, whoosh(0.45, 0.3))
     add(HOOK_END + 0.4, pop(0.15))
+    for b in BEATS:
+        add(b - 0.12, whoosh(0.3, 0.2))
+        add(b, pop(0.14))
     pcm = (np.clip(out, -1, 1) * 32767).astype(np.int16)
     with wave.open(path, "wb") as w:
         w.setnchannels(1)
