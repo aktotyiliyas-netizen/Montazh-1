@@ -274,11 +274,9 @@ def subtitles(c, t):
         for w, ws, we in ph:
             active = ws <= t < we + (0.1 if (w, ws, we) == ph[-1] else 0)
             spoken = t >= ws
-            if active:
-                col = YELLOW if w not in ACCENT else (255, 140, 60)
-            else:
-                col = WHITE if spoken else (255, 255, 255)
-            im = label(w.upper(), size, col, 7, (0, 0, 0))
+            # ақ-қара: обычные слова белые с чёрной обводкой, текущее слово — чёрное с белой
+            col, stroke_col = ((0, 0, 0), WHITE) if active else (WHITE, (0, 0, 0))
+            im = label(w.upper(), size, col, 7, stroke_col)
             pop = 1 + 0.14 * (1 - ease_out(prog(t, ws, 0.18))) if spoken and active else 1
             imgs.append((im, pop))
         gap = -14  # компенсация паддинга вокруг слов
