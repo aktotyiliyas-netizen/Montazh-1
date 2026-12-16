@@ -240,11 +240,21 @@ STYLES = {"lullaby": music_lullaby, "lofi": music_lofi, "dynamic": music_dynamic
 
 
 # ============================ ВИДЕО-ХЕЛПЕРЫ ============================
-def encode(out, dur, frame_fn, music_fn, drop, whooshes):
+def encode(out, dur, frame_fn, music_fn, drop, whooshes, clinic_at=None, clinic_len_=0.0):
+    """clinic_at — с какой секунды ролика подмешать живой звук видео клиники."""
     audio = out + ".wav"
     music_fn(audio, dur, drop=drop, whooshes=whooshes)
+    amap = ["-map", "0:v", "-map", "1:a"]
+    extra = []
+    if clinic_at is not None and S.CLINIC_VIDEO_GAIN > 0:
+        dl = int(clinic_at * 1000)
+        extra = ["-ss", str(S.CLINIC_VIDEO_IN), "-t", f"{clinic_len_:.2f}", "-i", os.path.join(ROOT, S.CLINIC_VIDEO)]
+        amap = ["-filter_complex",
+                f"[2:a]aformat=channel_layouts=stereo,volume={S.CLINIC_VIDEO_GAIN * 0.5},afade=t=in:d=0.3,"
+                f"afade=t=out:st={clinic_len_ - 0.5:.2f}:d=0.5,adelay={dl}|{dl}[cl];"
+                f"[1:a][cl]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]"]
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
-           "-r", str(FPS), "-i", "-", "-i", audio, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k",
+           "-r", str(FPS), "-i", "-", "-i", audio] + extra + amap + ["-c:a", "aac", "-b:a", "192k",
            "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
            "-t", f"{dur:.2f}", out]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
@@ -408,6 +418,90 @@ def render_qa(lang):
     encode(os.path.join(OUT_DIR, f"sevoran_qa_{lang}.mp4"), dur, frame, music_lofi, T0, whoosh)
 
 
+# ================= ФОТО «спокойный ребёнок» + видео клиники =================
+CALM_PHOTO = "assets/calm_photo.jpg"
+CALM_FOCUS = (0.60, 0.47)
+CALM = {
+    "kz": {"hook": [["Бала", "тыныш", "—"], ["сіз", "де", "тыныш"]], "hook_hl": {"тыныш"},
+           "pill": "Севоран газымен емдеу"},
+    "ru": {"hook": [["Ребёнок", "спокоен", "—"], ["и", "вы", "спокойны"]], "hook_hl": {"спокоен", "спокойны"},
+           "pill": "Лечение под Севораном"},
+}
+_calm = {}
+
+
+def calm_img():
+    if "img" not in _calm:
+        _calm["img"] = Image.open(os.path.join(ROOT, CALM_PHOTO)).convert("RGB")
+        bg = cover(_calm["img"], W, H, zoom=1.15, focus=CALM_FOCUS).filter(ImageFilter.GaussianBlur(28))
+        bg.alpha_composite(Image.new("RGBA", (W, H), NIGHT_TOP + (205,)))
+        _calm["blur"] = bg
+    return _calm["img"]
+
+
+def render_calm(lang):
+    tx, mx, cm = TEXTS[lang], MIX[lang], CALM[lang]
+    TA = 3.2
+    seg = S.clinic_len()
+    TB = TA + seg
+    dur = TB + 4.2
+    reader = S.ClinicReader(os.path.join(ROOT, S.CLINIC_VIDEO), S.CLINIC_VIDEO_IN)
+    P, L = photo_layers(), clinic_layers()
+    sol_end = TA + 2.8
+    caps_len = (TB - sol_end) / len(mx["caps"])
+
+    def frame(t):
+        if t < TA:                                         # спокойная девочка
+            c = cover(calm_img(), W, H, zoom=1.05 + 0.12 * ease_in_out(prog(t, 0, TA)), focus=CALM_FOCUS)
+            c.alpha_composite(P["bottom"])
+            c.alpha_composite(P["day"])
+            p = ease_back(prog(t, 0.1, 0.45))
+            pw = int(font(36, "ExtraBold").getlength(cm["pill"])) + 80
+            paste(c, round_box(pw, 76, 38, YELLOW + (255,)), W / 2, 190, clamp(p), p)
+            paste(c, text_img(cm["pill"], 36, NAVY, "ExtraBold"), W / 2, 186, clamp(p), p)
+            kinetic(c, cm["hook"], t, 0.4, 330, 104, NAVY, VIOLET_D, cm["hook_hl"], marker=YELLOW + (160,))
+            dcol = NAVY + (170,)
+        elif t < TB:                                       # видео лечения
+            c = reader.next().copy()
+            c.alpha_composite(L["shade"])
+            a = ease_out(prog(t, TA + 0.2, 0.4)) * (1 - ease_in_out(prog(t, TB - 0.3, 0.3)))
+            tag = S.CLINIC_NAME or tx["real_tag"]
+            tw = int(font(34, "ExtraBold").getlength(tag)) + 100
+            paste(c, round_box(tw, 70, 35, CORAL + (255,), shadow=False), W / 2, 260, a)
+            paste(c, text_img(tag, 34, WHITE, "ExtraBold"), W / 2 + 16, 256, a)
+            paste(c, round_box(18, 18, 9, WHITE + (255,), shadow=False), W / 2 - tw / 2 + 40, 260,
+                  a * (0.55 + 0.45 * math.sin(t * 7)))
+            paste(c, text_img(tx["real_tag"] if S.CLINIC_NAME else tx["address"], 34, WHITE, "SemiBold", 2),
+                  W / 2, 335, a)
+            if t < sol_end + 0.1:
+                kinetic(c, mx["sol"], t, TA + 0.25, 520, 100, WHITE, YELLOW, mx["sol_hl"], stroke=4,
+                        t_out=sol_end - 0.3)
+            for k, (words, hl) in enumerate(mx["caps"]):
+                st = sol_end + k * caps_len
+                if st - 0.1 <= t < st + caps_len + 0.05:
+                    kinetic(c, [words], t, st + 0.05, 1440, 88, WHITE, YELLOW, hl, step=0.11, max_w=W - 140,
+                            t_out=st + caps_len - 0.3, stroke=4)
+            bw = int((W - 200) * prog(t, TA, seg))
+            paste(c, round_box(W - 200, 10, 5, (255, 255, 255, 90), shadow=False), W / 2, 1700, a)
+            if bw > 10:
+                paste(c, round_box(bw, 10, 5, YELLOW + (255,), shadow=False), 100, 1695, a, center=False)
+            dcol = (255, 255, 255, 220)
+        else:                                              # призыв на фоне размытого фото
+            calm_img()
+            c = _calm["blur"].copy()
+            S.floating_stars(c, t, ease_out(prog(t, TB, 0.6)))
+            S.scene4(c, t - TB + S.T4, tx)
+            dcol = NAVY + (170,)
+        for tc in (TA, TB):
+            iris(c, t, tc, VIOLET)
+        disclaimer(c, tx, col=dcol)
+        return c
+
+    encode(os.path.join(OUT_DIR, f"sevoran_calm_{lang}.mp4"), dur, frame, S.make_music_pop, TA, (TA, TB),
+           clinic_at=TA, clinic_len_=seg)
+    reader.close()
+
+
 # ============================ КРЮЧКИ A/B ============================
 HOOKS_KZ = {
     "A": ([["Бала", "жыламайды,"], ["сіз", "уайымдамайсыз"]], {"жыламайды,"}),
@@ -456,6 +550,9 @@ if __name__ == "__main__":
     if what in ("qa", "all"):
         for lg in langs:
             render_qa(lg)
+    if what in ("calm", "all"):
+        for lg in langs:
+            render_calm(lg)
     if what in ("hooks", "all"):
         render_hooks()
     if what.startswith("preview_"):      # preview_short kz 1 3 6
