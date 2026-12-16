@@ -74,3 +74,8 @@ python3 make_variants.py all        # или: music | short | qa | hooks | forma
 Фото, цвета и композиция — из присланного макета (`assets/boy_template.jpg`), заменены только тексты и иконки преимуществ:
 `out/boy_maket_kz.png`, `out/boy_maket_ru.png` (1086×1448). Шрифты: Caveat Bold (рукописный, OFL) + Montserrat.
 Старые надписи стёрты: на гладком фоне — построчной заливкой, на нагруднике — OpenCV inpaint (`pip install opencv-python-headless`).
+
+### Макет с мальчиком №2 (`make_boy2.py`)
+Шаблон `assets/boy2_template.jpg`: фото, плашки и иконки оригинала, заменены тексты (kz/ru),
+добавлена плашка с ASYLBEK DENTAL, адресом и предупреждением.
+`python3 make_boy2.py` → `out/boy2_story_{kz,ru}.png` (1080×1920), `out/boy2_post_{kz,ru}.png` (1080×1350).
