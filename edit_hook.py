@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-FONT = os.path.join(ROOT, "fonts", "Rubik.ttf")
+FONT = os.path.join(ROOT, "fonts", "MontserratAlternates-{}.ttf")   # {} = насыщенность
 OUT_DIR = os.path.join(ROOT, "out")
 W, H, FPS = 1080, 1920, 30
 
@@ -88,8 +88,7 @@ _fonts = {}
 def font(size, weight="ExtraBold"):
     k = (size, weight)
     if k not in _fonts:
-        f = ImageFont.truetype(FONT, size)
-        f.set_variation_by_name(weight)
+        f = ImageFont.truetype(FONT.format(weight), size)
         _fonts[k] = f
     return _fonts[k]
 
