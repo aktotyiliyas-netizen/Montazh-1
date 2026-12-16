@@ -756,8 +756,71 @@ def make_music(path, sr=44100):
 
 
 # ------------------------------ render -----------------------------
-def render_video(lang):
-    out = os.path.join(OUT_DIR, f"sevoran_{lang}.mp4")
+# --------------------- видео целиком на фото ----------------------
+_pv = {}
+
+
+def photo_layers():
+    if not _pv:
+        _pv["blur"] = cover(photo(), W, H, zoom=1.2, focus=(PHOTO_FOCUS[0], 0.3)).filter(ImageFilter.GaussianBlur(28))
+        _pv["day"] = fade_overlay(W, H, DAY_BOT, 380, 820, 245, 0)
+        night = fade_overlay(W, H, (58, 38, 150), 300, 780, 235, 0)
+        night.alpha_composite(fade_overlay(W, H, (58, 38, 150), 1250, 1650, 0, 235))
+        _pv["night"] = night
+        _pv["lav"] = Image.new("RGBA", (W, H), NIGHT_TOP + (205,))
+        _pv["bottom"] = fade_overlay(W, H, DAY_BOT, 1660, 1920, 0, 220)
+    return _pv
+
+
+def photo_scene2(canvas, t, tx):
+    """3–7 с: фото остаётся, сверху и снизу фиолетовая «ночь», белый заголовок, спящий зуб."""
+    for i, line in enumerate(tx["headline"]):
+        sz = fit_size(line, 100, W - 110)
+        a, dy = in_out(t, T2 + 0.2 + i * 0.12, T3 - 0.35)
+        paste(canvas, text_img(line, sz, YELLOW if i else WHITE, "ExtraBold"), W / 2, 280 + i * 118 + dy, a)
+    a, dy = in_out(t, T2 + 0.8, T3 - 0.35)
+    sub = tx["headline_sub"]
+    paste(canvas, text_img(sub, fit_size(sub, 42, W - 140, "Medium"), WHITE, "Medium"), W / 2, 500 + dy, a)
+    # карточка снизу со спящим зубом
+    p = ease_back(prog(t, T2 + 0.5, 0.6)) * (1 - ease_in_out(prog(t, T3 - 0.35, 0.3)))
+    if p > 0:
+        sleep = ease_in_out(prog(t, T2 + 0.9, 0.8))
+        paste(canvas, CLOUD, W / 2, 1720, clamp(p), scale=0.6 * p)
+        paste(canvas, tooth_char(1 - sleep, sleep, prog(t, T2 + 1.3, 0.6), t), W / 2, 1580, clamp(p),
+              scale=0.44 * p * (1 + 0.02 * math.sin(t * 2.4)))
+        if sleep > 0.6:
+            zzz(canvas, W / 2 + 140, 1470, t, clamp(p))
+
+
+def render_frame_photo(t, lang):
+    tx = TEXTS[lang]
+    L = photo_layers()
+    c = cover(photo(), W, H, zoom=1.14 + 0.08 * ease_in_out(prog(t, 0, T3)), focus=(PHOTO_FOCUS[0], 0.2))
+    c.alpha_composite(L["bottom"])
+    if t < T2 + 0.3:   # светлая плашка под крючок
+        paste(c, L["day"], 0, 0, 1 - ease_in_out(prog(t, T2 - 0.2, 0.5)), center=False)
+    if T2 - 0.3 < t < T3 + 0.4:
+        paste(c, L["night"], 0, 0, ease_in_out(prog(t, T2 - 0.3, 0.6)) * (1 - prog(t, T3 - 0.2, 0.5)),
+              center=False)
+    k = ease_in_out(prog(t, T3 - 0.3, 0.6))   # размытое фото + лавандовая вуаль под карточки и CTA
+    if k > 0:
+        paste(c, L["blur"], 0, 0, k, center=False)
+        paste(c, L["lav"], 0, 0, k, center=False)
+    if t < T2:
+        scene1(c, t, tx)
+    if T2 - 0.1 <= t < T3:
+        photo_scene2(c, t, tx)
+    if T3 - 0.05 <= t < T4:
+        scene3(c, t, tx)
+    if t >= T4 - 0.05:
+        scene4(c, t, tx)
+    disclaimer(c, tx, col=(NAVY + (170,)) if not (T2 < t < T3) else (255, 255, 255, 220))
+    return c.convert("RGB")
+
+
+def render_video(lang, frame_fn=None, name="sevoran"):
+    frame_fn = frame_fn or render_frame
+    out = os.path.join(OUT_DIR, f"{name}_{lang}.mp4")
     audio = os.path.join(OUT_DIR, "sevoran_music.wav")
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
@@ -769,7 +832,7 @@ def render_video(lang):
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     total = int(DUR * FPS)
     for i in range(total):
-        proc.stdin.write(render_frame(i / FPS, lang).tobytes())
+        proc.stdin.write(frame_fn(i / FPS, lang).tobytes())
         if i % 90 == 0:
             print(f"[{lang}] кадр {i}/{total}")
     proc.stdin.close()
@@ -860,13 +923,19 @@ def render_makets():
 if __name__ == "__main__":
     os.makedirs(OUT_DIR, exist_ok=True)
     args = sys.argv[1:]
-    if args and args[0] == "preview":
+    if args and args[0] in ("preview", "preview_photo"):
         lang = args[1]
+        fn = render_frame_photo if args[0] == "preview_photo" else render_frame
         for ts in map(float, args[2:]):
-            render_frame(ts, lang).save(os.path.join(OUT_DIR, f"preview_{lang}_{ts:.1f}.png"))
+            fn(ts, lang).save(os.path.join(OUT_DIR, f"preview_{lang}_{ts:.1f}.png"))
     elif args and args[0] == "maket":
         render_makets()
+    elif args and args[0] == "photo":
+        for lang in TEXTS:
+            render_video(lang, render_frame_photo, "sevoran_photo")
     else:
         render_makets()
         for lang in TEXTS:
             render_video(lang)
+            if photo() is not None:
+                render_video(lang, render_frame_photo, "sevoran_photo")

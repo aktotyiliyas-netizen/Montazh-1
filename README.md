@@ -32,6 +32,7 @@ python3 edit_hook.py исходник.MOV preview 3.0 8.5
 | `out/sevoran_kz.mp4`, `out/sevoran_ru.mp4` | 1080×1920 (9:16), 15 сек — Reels / Stories / TikTok |
 | `out/sevoran_story_kz.png`, `out/sevoran_story_ru.png` | макет сторис 1080×1920 |
 | `out/sevoran_post_kz.png`, `out/sevoran_post_ru.png` | макет поста 1080×1350 (4:5) |
+| `out/sevoran_photo_kz.mp4`, `out/sevoran_photo_ru.mp4` | видео целиком на фото ребёнка, 9:16, 15 сек (`python3 make_sevoran.py photo`) |
 | `out/sevoran_photo_story_*.png`, `out/sevoran_photo_post_*.png` | те же макеты с фото ребёнка |
 
 Сцены: 0–3 с — крючок «Балаңыз тіс емдеуден қорқа ма?» (испуганный зуб); 3–7 с — «Севоран газымен ұйқыда емдейміз» (зуб засыпает, ночь, колпак); 7–11 с — 4 преимущества; 11–15 с — «Кеңеске жазылыңыз» + кнопка. Внизу всё время — обязательная для мед. рекламы строка «Қарсы көрсетілімдері бар. Маман кеңесі қажет.»
