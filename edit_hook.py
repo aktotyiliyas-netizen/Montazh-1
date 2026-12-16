@@ -52,6 +52,9 @@ HOOK_END = 4.8        # первый монтажный стык исходни�
 PHOTO_END = 2.82      # 0 … PHOTO_END — полноэкранное «фото» коронки (хук)
 BROLL = (4.8, 7.6)    # вставка: 3D-анимация — коронку надевают на зуб
 CUTS = [4.8, 7.6, 13.4333]
+SMILE_IMG = os.path.join(ROOT, "assets", "smile.jpg")    # финал: «бірнеше жылдан кейінгі күлкіңізді»
+SMILE_START = 14.38
+ALL_CUTS = CUTS + [SMILE_START]
 CROWN_DIR = os.path.join(OUT_DIR, "_crown")
 BEFORE_IMG = os.path.join(ROOT, "assets", "do.jpg")      # фото ДО (хук)
 AFTER_IMG = os.path.join(ROOT, "assets", "posle.jpg")    # фото ПОСЛЕ (хук)
@@ -340,6 +343,34 @@ def crown_card(c, t):
     paste(c, card, cx, cy, out, p, rot=8 * (1 - ease_out(prog(t, PHOTO_END, 0.5))))
 
 
+def smile(t):
+    """Финал: фото улыбки на весь экран (размытый фон + медленный наезд)."""
+    if "smile" not in _BG:
+        im = Image.open(SMILE_IMG).convert("RGB")
+        sc = max(W / im.width, H / im.height)
+        bg = im.resize((round(im.width * sc), round(im.height * sc)), Image.BICUBIC)
+        bg = bg.crop(((bg.width - W) // 2, (bg.height - H) // 2, (bg.width - W) // 2 + W, (bg.height - H) // 2 + H))
+        bg = bg.filter(ImageFilter.GaussianBlur(40))
+        fg = im.resize((W, round(im.height * W / im.width)), Image.LANCZOS).filter(
+            ImageFilter.UnsharpMask(2, 60, 2))
+        # мягкие края фото, чтобы сливалось с размытым фоном
+        a = np.ones((fg.height, W), np.float32)
+        ramp = np.linspace(0, 1, 120)
+        a[:120] *= ramp[:, None]
+        a[-120:] *= ramp[::-1, None]
+        fg = fg.convert("RGBA")
+        fg.putalpha(Image.fromarray((a * 255).astype(np.uint8)))
+        base = bg.convert("RGBA")
+        base.alpha_composite(fg, (0, (H - fg.height) // 2))
+        _BG["smile"] = base.convert("RGB")
+    base = _BG["smile"]
+    z = 1.0 + 0.10 * ease_in_out(prog(t, SMILE_START, 2.6))
+    cw, ch = W / z, H / z
+    x0 = (W - cw) / 2
+    y0 = clamp(H * 0.47 - ch / 2, 0, H - ch)     # наезд чуть выше центра — на улыбку
+    return base.resize((W, H), Image.BICUBIC, box=(x0, y0, x0 + cw, y0 + ch)).convert("RGBA")
+
+
 def broll(t):
     """Вставка: 3D-анимация — циркониевую коронку надевают на подготовленный зуб."""
     c = broll_bg()
@@ -501,7 +532,7 @@ def hblur(img, k):
 
 
 def transition(img, t):
-    for cut in CUTS:
+    for cut in ALL_CUTS:
         if cut - WHIP <= t < cut:              # уезжает влево
             u = (t - (cut - WHIP)) / WHIP
             off, k = -W * u ** 3 * 0.6, 1 + 40 * u ** 2
@@ -537,7 +568,7 @@ LEAK = None
 
 def light_leak(c, t):
     global LEAK
-    for b in BEATS + CUTS + [0.0]:
+    for b in BEATS + ALL_CUTS + [0.0]:
         k = math.sin(math.pi * prog(t, b - 0.05, 0.6))
         if k > 0.01:
             if LEAK is None:
@@ -551,7 +582,7 @@ def light_leak(c, t):
 
 # --------------------------- кадр целиком --------------------------
 def cut_flash(c, t):
-    for cut in CUTS:
+    for cut in ALL_CUTS:
         k = max(0.0, 1 - abs(t - cut) / 0.1)
         if k > 0:
             c.alpha_composite(Image.new("RGBA", (W, H), (255, 255, 255, int(150 * k))))
@@ -575,6 +606,8 @@ def process(frame, t):
         VIG = vignette()
     if BROLL[0] <= t < BROLL[1]:
         img = broll(t)
+    elif t >= SMILE_START:
+        img = smile(t)
     else:
         img = apply_camera(frame, t).convert("RGBA")
     img = transition(img.convert("RGB"), t).convert("RGBA")
@@ -638,7 +671,7 @@ def make_sfx(path, dur, sr=48000):
     add(2.05, whoosh(0.35, 0.28))          # зачёркивание
     add(2.80, impact(0.75))
     add(2.82, ding(0.32))
-    for cut in CUTS:
+    for cut in ALL_CUTS:
         add(cut - 0.25, whoosh(0.45, 0.3))
     add(HOOK_END + 0.4, pop(0.15))
     add(BROLL[0] + 1.22, impact(0.35))      # коронка «садится» на зуб
