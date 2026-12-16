@@ -54,7 +54,7 @@ BROLL = (4.8, 7.6)    # вставка: 3D-анимация — коронку �
 CUTS = [4.8, 7.6, 13.4333]
 SMILE_IMG = os.path.join(ROOT, "assets", "smile.jpg")    # финал: «бірнеше жылдан кейінгі күлкіңізді»
 SMILE_START = 14.38
-ALL_CUTS = CUTS + [SMILE_START]
+ALL_CUTS = CUTS
 CROWN_DIR = os.path.join(OUT_DIR, "_crown")
 BEFORE_IMG = os.path.join(ROOT, "assets", "do.jpg")      # фото ДО (хук)
 AFTER_IMG = os.path.join(ROOT, "assets", "posle.jpg")    # фото ПОСЛЕ (хук)
@@ -343,32 +343,36 @@ def crown_card(c, t):
     paste(c, card, cx, cy, out, p, rot=8 * (1 - ease_out(prog(t, PHOTO_END, 0.5))))
 
 
-def smile(t):
-    """Финал: фото улыбки на весь экран (размытый фон + медленный наезд)."""
-    if "smile" not in _BG:
-        im = Image.open(SMILE_IMG).convert("RGB")
-        sc = max(W / im.width, H / im.height)
-        bg = im.resize((round(im.width * sc), round(im.height * sc)), Image.BICUBIC)
-        bg = bg.crop(((bg.width - W) // 2, (bg.height - H) // 2, (bg.width - W) // 2 + W, (bg.height - H) // 2 + H))
-        bg = bg.filter(ImageFilter.GaussianBlur(40))
-        fg = im.resize((W, round(im.height * W / im.width)), Image.LANCZOS).filter(
-            ImageFilter.UnsharpMask(2, 60, 2))
-        # мягкие края фото, чтобы сливалось с размытым фоном
-        a = np.ones((fg.height, W), np.float32)
-        ramp = np.linspace(0, 1, 120)
-        a[:120] *= ramp[:, None]
-        a[-120:] *= ramp[::-1, None]
-        fg = fg.convert("RGBA")
-        fg.putalpha(Image.fromarray((a * 255).astype(np.uint8)))
-        base = bg.convert("RGBA")
-        base.alpha_composite(fg, (0, (H - fg.height) // 2))
-        _BG["smile"] = base.convert("RGB")
-    base = _BG["smile"]
-    z = 1.0 + 0.10 * ease_in_out(prog(t, SMILE_START, 2.6))
-    cw, ch = W / z, H / z
-    x0 = (W - cw) / 2
-    y0 = clamp(H * 0.47 - ch / 2, 0, H - ch)     # наезд чуть выше центра — на улыбку
-    return base.resize((W, H), Image.BICUBIC, box=(x0, y0, x0 + cw, y0 + ch)).convert("RGBA")
+SMILE_CROP = (20, 250, 683, 830)        # участок фото с улыбкой
+SMILE_W, SMILE_H, SMILE_Y = 620, 430, 1185
+
+
+def smile_card(c, t):
+    """Финал: поверх видео (врач говорит) — карточка с фото улыбки на уровне груди."""
+    if t < SMILE_START:
+        return
+    k = ("smile",)
+    if k not in _cache:
+        im = Image.open(SMILE_IMG).convert("RGB").crop(SMILE_CROP)
+        sc = max(SMILE_W / im.width, SMILE_H / im.height)
+        im = im.resize((round(im.width * sc), round(im.height * sc)), Image.LANCZOS)
+        x0, y0 = (im.width - SMILE_W) // 2, (im.height - SMILE_H) // 2
+        im = im.crop((x0, y0, x0 + SMILE_W, y0 + SMILE_H)).filter(ImageFilter.UnsharpMask(2, 50, 2))
+        m = Image.new("L", (SMILE_W * 2, SMILE_H * 2), 0)
+        ImageDraw.Draw(m).rounded_rectangle((0, 0, SMILE_W * 2 - 1, SMILE_H * 2 - 1), 64, fill=255)
+        _cache[k] = (im, m.resize((SMILE_W, SMILE_H), Image.LANCZOS))
+    im, mask = _cache[k]
+    z = 1.0 + 0.08 * ease_in_out(prog(t, SMILE_START, 2.4))     # медленный наезд внутри карточки
+    cw, ch = SMILE_W / z, SMILE_H / z
+    ph = im.resize((SMILE_W, SMILE_H), Image.BICUBIC,
+                   box=((SMILE_W - cw) / 2, (SMILE_H - ch) / 2, (SMILE_W + cw) / 2, (SMILE_H + ch) / 2))
+    ph = ph.convert("RGBA")
+    ph.putalpha(mask)
+    p = ease_back(prog(t, SMILE_START, 0.45))
+    rot = -6 * (1 - ease_out(prog(t, SMILE_START, 0.6)))
+    paste(c, pill(SMILE_W + 18, SMILE_H + 18, WHITE + (255,), r=40), W / 2, SMILE_Y, 1, p, rot)
+    paste(c, ph, W / 2, SMILE_Y, 1, p, rot)
+    sparkles(c, t - SMILE_START - 0.2, 1, cy=SMILE_Y)
 
 
 def broll(t):
@@ -606,13 +610,12 @@ def process(frame, t):
         VIG = vignette()
     if BROLL[0] <= t < BROLL[1]:
         img = broll(t)
-    elif t >= SMILE_START:
-        img = smile(t)
     else:
         img = apply_camera(frame, t).convert("RGBA")
     img = transition(img.convert("RGB"), t).convert("RGBA")
     img.alpha_composite(VIG)
     before_after(img, t)
+    smile_card(img, t)
     crown_card(img, t)
     hook_graphics(img, t)
     if t >= HOOK_END:
@@ -674,6 +677,8 @@ def make_sfx(path, dur, sr=48000):
     for cut in ALL_CUTS:
         add(cut - 0.25, whoosh(0.45, 0.3))
     add(HOOK_END + 0.4, pop(0.15))
+    add(SMILE_START - 0.1, whoosh(0.3, 0.25))   # карточка улыбки
+    add(SMILE_START + 0.05, ding(0.2))
     add(BROLL[0] + 1.22, impact(0.35))      # коронка «садится» на зуб
     add(BROLL[0] + 1.25, ding(0.22))
     for b in BEATS:
