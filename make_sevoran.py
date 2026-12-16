@@ -48,6 +48,7 @@ TEXTS = {
         "post_title": ["Балалар тісін", "ұйқыда емдеу"],
         "post_badge": "СЕВОРАН ГАЗЫ",
         "photo_hook": "Тіс емдеуден қорқа ма?",
+        "real_tag": "Клиникадағы нақты емдеу",
         "address": "Шымкент, Қожанов көшесі, 2/5",
     },
     "ru": {
@@ -70,11 +71,15 @@ TEXTS = {
         "post_title": ["Лечение зубов", "детям во сне"],
         "post_badge": "СЕВОРАН ГАЗ",
         "photo_hook": "Боится лечить зубы?",
+        "real_tag": "Реальное лечение в клинике",
         "address": "г. Шымкент, ул. Кожанова, 2/5",
     },
 }
 HOOK_PHOTO = "assets/hook_photo.jpg"   # фото для крючка (0–3 с) и фото-макетов; пусто = без фото
 PHOTO_FOCUS = (0.58, 0.40)              # где на фото лицо (доля ширины, высоты)
+CLINIC_VIDEO = "assets/clinic_video.mp4"   # реальное видео лечения из клиники; пусто = не делать
+CLINIC_VIDEO_IN = 0.3                      # с какой секунды брать видео
+CLINIC_VIDEO_GAIN = 0.5                    # громкость живого звука клиники под музыкой (0 = без него)
 MUSIC = True
 # ===================================================================
 
@@ -818,6 +823,162 @@ def render_frame_photo(t, lang):
     return c.convert("RGB")
 
 
+# ------------------ видео: фото + реальное лечение ------------------
+class ClinicReader:
+    """Последовательно читает кадры видео клиники 1080x1920 @30fps (с учётом поворота)."""
+
+    def __init__(self, path, start):
+        self.proc = subprocess.Popen(
+            ["ffmpeg", "-loglevel", "error", "-ss", str(start), "-i", path, "-vf",
+             f"fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},eq=saturation=1.08:contrast=1.04",
+             "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
+        self.last = None
+
+    def next(self):
+        buf = self.proc.stdout.read(W * H * 3)
+        if len(buf) == W * H * 3:
+            self.last = Image.frombuffer("RGB", (W, H), buf).convert("RGBA")
+        return self.last
+
+    def close(self):
+        self.proc.stdout.close()
+        self.proc.wait()
+
+
+def clinic_len():
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                          os.path.join(ROOT, CLINIC_VIDEO)], capture_output=True, text=True).stdout
+    return float(out) - CLINIC_VIDEO_IN - 0.15
+
+
+_cl = {}
+
+
+def clinic_layers():
+    if not _cl:
+        dark = (24, 16, 60)
+        top = fade_overlay(W, H, dark, 150, 760, 215, 0)
+        top.alpha_composite(fade_overlay(W, H, dark, 1250, 1920, 0, 225))
+        _cl["shade"] = top
+    return _cl
+
+
+def caption_card(c, text, y, a, dx=0, icon_col=VIOLET):
+    lines = wrap(text, 46, 760, "Bold")
+    lh = 58
+    ch = max(130, 50 + len(lines) * lh)
+    cx = W / 2 + dx
+    paste(c, round_box(940, ch, 44, (255, 255, 255, 250)), cx, y, a)
+    paste(c, check_icon(82, icon_col), cx - 470 + 85, y, a)
+    ty = y - len(lines) * lh / 2 - 6
+    for j, ln in enumerate(lines):
+        paste(c, text_img(ln, 46, NAVY, "Bold"), cx - 470 + 150, ty + j * lh, a, center=False)
+
+
+def render_clinic(lang):
+    tx = TEXTS[lang]
+    seg = clinic_len()
+    t_end = T2 + seg                # конец видео клиники
+    cta_len = 4.0
+    dur = t_end + cta_len
+    out = os.path.join(OUT_DIR, f"sevoran_clinic_{lang}.mp4")
+    audio = os.path.join(OUT_DIR, "sevoran_music.wav")
+    global DUR
+    saved = DUR
+    DUR = dur
+    try:
+        np.random.seed(7)
+        make_music(audio)
+    finally:
+        DUR = saved
+    src = os.path.join(ROOT, CLINIC_VIDEO)
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+           "-r", str(FPS), "-i", "-", "-i", audio]
+    if CLINIC_VIDEO_GAIN > 0:
+        d = int(T2 * 1000)
+        cmd += ["-ss", str(CLINIC_VIDEO_IN), "-t", f"{seg:.2f}", "-i", src, "-filter_complex",
+                f"[2:a]aformat=channel_layouts=mono,volume={CLINIC_VIDEO_GAIN},afade=t=in:d=0.3,"
+                f"afade=t=out:st={seg - 0.5:.2f}:d=0.5,adelay={d}|{d}[cl];"
+                f"[1:a][cl]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]"]
+    else:
+        cmd += ["-map", "0:v", "-map", "1:a"]
+    cmd += ["-c:a", "aac", "-b:a", "160k", "-c:v", "libx264", "-preset", "slow", "-crf", "18",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-t", f"{dur:.2f}", out]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    reader = ClinicReader(src, CLINIC_VIDEO_IN)
+    L, P = clinic_layers(), photo_layers()
+    benefits = tx["benefits"]
+    b_start = T2 + 2.8
+    b_len = (t_end - 0.3 - b_start) / len(benefits)
+    last_blur = None
+    total = int(dur * FPS)
+    for i in range(total):
+        t = i / FPS
+        if t < T2:                                         # 0–3 с: фото-крючок
+            c = cover(photo(), W, H, zoom=1.14 + 0.08 * ease_in_out(prog(t, 0, T2)), focus=(PHOTO_FOCUS[0], 0.2))
+            c.alpha_composite(P["bottom"])
+            c.alpha_composite(P["day"])
+            scene1(c, t, tx)
+            fl = prog(t, T2 - 0.15, 0.15)                  # вспышка-переход
+            if fl > 0:
+                c.alpha_composite(Image.new("RGBA", (W, H), (255, 255, 255, int(255 * fl))))
+            disclaimer(c, tx)
+        elif t < t_end:                                    # реальное лечение
+            fr = reader.next()
+            c = fr.copy()
+            c.alpha_composite(L["shade"])
+            fl = 1 - prog(t, T2, 0.25)
+            if fl > 0:
+                c.alpha_composite(Image.new("RGBA", (W, H), (255, 255, 255, int(255 * fl))))
+            # метка «реальное лечение»
+            a, dy = in_out(t, T2 + 0.2, t_end - 0.2)
+            tag = tx["real_tag"]
+            tw = int(font(32, "Bold").getlength(tag)) + 90
+            paste(c, round_box(tw, 64, 32, CORAL + (255,), shadow=False), W / 2, 250 + dy, a)
+            paste(c, text_img(tag, 32, WHITE, "Bold"), W / 2 + 14, 246 + dy, a)
+            blink = 0.55 + 0.45 * math.sin(t * 7)
+            paste(c, round_box(18, 18, 9, WHITE + (255,), shadow=False), W / 2 - tw / 2 + 38, 250 + dy, a * blink)
+            # заголовок
+            for k, line in enumerate(tx["headline"]):
+                sz = fit_size(line, 96, W - 110)
+                a2, dy2 = in_out(t, T2 + 0.35 + k * 0.12, t_end - 0.25)
+                paste(c, text_img(line, sz, YELLOW if k else WHITE, "ExtraBold"), W / 2, 380 + k * 112 + dy2, a2)
+            a3, dy3 = in_out(t, T2 + 0.9, b_start)
+            sub = tx["headline_sub"]
+            paste(c, text_img(sub, fit_size(sub, 42, W - 140, "Medium"), WHITE, "Medium"), W / 2, 590 + dy3, a3)
+            # преимущества по очереди внизу
+            for k, b in enumerate(benefits):
+                st = b_start + k * b_len
+                p_in = ease_out(prog(t, st, 0.35))
+                p_out = ease_in_out(prog(t, st + b_len - 0.25, 0.25)) if k < len(benefits) - 1 else \
+                    ease_in_out(prog(t, t_end - 0.25, 0.25))
+                al = p_in * (1 - p_out)
+                if al > 0:
+                    caption_card(c, b, 1560, al, dx=(1 - p_in) * 300 - p_out * 300,
+                                 icon_col=VIOLET if k % 2 == 0 else PINK)
+            disclaimer(c, tx, col=(255, 255, 255, 220))
+            last_blur = None
+        else:                                              # CTA
+            if last_blur is None:
+                base = (reader.last or Image.new("RGBA", (W, H))).filter(ImageFilter.GaussianBlur(26))
+                base.alpha_composite(Image.new("RGBA", (W, H), NIGHT_TOP + (215,)))
+                last_blur = base
+            c = last_blur.copy()
+            fl = 1 - prog(t, t_end, 0.25)
+            if fl > 0:
+                c.alpha_composite(Image.new("RGBA", (W, H), (255, 255, 255, int(255 * fl))))
+            scene4(c, t - t_end + T4, tx)
+            disclaimer(c, tx)
+        proc.stdin.write(c.convert("RGB").tobytes())
+        if i % 90 == 0:
+            print(f"[clinic {lang}] кадр {i}/{total}")
+    reader.close()
+    proc.stdin.close()
+    proc.wait()
+    os.remove(audio)
+    print("Готово:", out, f"({dur:.1f} c)")
+
+
 def render_video(lang, frame_fn=None, name="sevoran"):
     frame_fn = frame_fn or render_frame
     out = os.path.join(OUT_DIR, f"{name}_{lang}.mp4")
@@ -930,6 +1091,9 @@ if __name__ == "__main__":
             fn(ts, lang).save(os.path.join(OUT_DIR, f"preview_{lang}_{ts:.1f}.png"))
     elif args and args[0] == "maket":
         render_makets()
+    elif args and args[0] == "clinic":
+        for lang in (args[1:] or list(TEXTS)):
+            render_clinic(lang)
     elif args and args[0] == "photo":
         for lang in TEXTS:
             render_video(lang, render_frame_photo, "sevoran_photo")
