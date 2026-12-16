@@ -1121,6 +1121,129 @@ def floating_stars(c, t, a=1.0):
     c.alpha_composite(lay)
 
 
+def make_music_pop(path, dur, drop=3.0, whooshes=(), sr=44100):
+    """Весёлый поп-трек 112 BPM, стерео: «укулеле»-страм, колокольчики, бас, хлопки.
+    До drop — только лёгкий страм, на drop вступают барабаны."""
+    n = int(dur * sr)
+    tt = np.arange(n) / sr
+    Lc, Rc = np.zeros(n), np.zeros(n)
+    beat = 60 / 112
+    rng = np.random.default_rng(5)
+
+    def add(t0, sig, gl=1.0, gr=1.0):
+        a0 = int(t0 * sr)
+        if a0 >= n or a0 < 0:
+            return
+        a1 = min(n, a0 + len(sig))
+        Lc[a0:a1] += gl * sig[:a1 - a0]
+        Rc[a0:a1] += gr * sig[:a1 - a0]
+
+    def pluck(f, d=0.6, amp=1.0):
+        s_ = np.arange(int(d * sr)) / sr
+        out = sum(np.sin(2 * np.pi * k * f * s_) * np.exp(-s_ * (4 + 3 * k)) / k for k in range(1, 7))
+        return amp * out * np.minimum(1, s_ / 0.003)
+
+    def bell(f, d=1.0, amp=1.0):
+        s_ = np.arange(int(d * sr)) / sr
+        return amp * (np.sin(2 * np.pi * f * s_) + 0.35 * np.sin(2 * np.pi * f * 4.01 * s_) * np.exp(-s_ * 6)) \
+            * np.exp(-s_ * 3.5) * np.minimum(1, s_ / 0.002)
+
+    def kick():
+        s_ = np.arange(int(0.3 * sr)) / sr
+        return np.sin(2 * np.pi * (48 * s_ + 90 / 28 * (1 - np.exp(-s_ * 28)))) * np.exp(-s_ * 11)
+
+    def noise_hit(d, decay, smooth):
+        x = rng.standard_normal(int(d * sr))
+        if smooth > 1:
+            x = x - np.convolve(x, np.ones(smooth) / smooth, "same")   # «высокие частоты»
+        return x * np.exp(-np.arange(len(x)) / sr * decay)
+
+    G, D, Em, C = [196.0, 246.94, 293.66, 392.0], [146.83, 220.0, 293.66, 369.99], \
+        [164.81, 196.0, 246.94, 329.63], [130.81, 196.0, 261.63, 329.63]
+    prog_ = [G, D, Em, C]
+    bass = [98.0, 73.42, 82.41, 65.41]
+    strum = [(0, 1), (1, 1), (1.5, -1), (2.5, -1), (3, 1), (3.5, -1)]   # D . D U . U D U
+    mel = [(0, 783.99), (0.5, 659.25), (1, 587.33), (2, 659.25), (2.5, 587.33), (3, 493.88),
+           (4, 587.33), (4.5, 659.25), (5, 783.99), (6, 880.0), (7, 783.99)]
+    bar = beat * 4
+    base = drop - bar * math.ceil(drop / bar)          # сетка тактов выровнена так, чтобы такт начинался на drop
+    bars = int((dur - base) / bar) + 1
+    for b in range(bars):
+        t0 = base + b * bar
+        ch = prog_[b % 4]
+        on = t0 >= drop - 1e-3
+        for pos, direction in strum:
+            notes = ch if direction > 0 else ch[::-1]
+            for j, f in enumerate(notes):
+                add(t0 + pos * beat + j * 0.012, pluck(f, 0.5, 0.10 if on else 0.08), 0.8, 1.0)
+        if on:
+            add(t0, pluck(bass[b % 4] / 2, 1.2, 0.5))
+            add(t0 + 2.5 * beat, pluck(bass[b % 4] / 2, 0.6, 0.35))
+            for k in range(4):
+                if k % 2 == 0:
+                    add(t0 + k * beat, kick(), 0.7, 0.7)
+                else:
+                    add(t0 + k * beat, noise_hit(0.18, 22, 8), 0.16, 0.16)       # хлопок
+                for h in range(2):
+                    add(t0 + (k + h / 2 + 0.25) * beat, noise_hit(0.04, 90, 3), 0.035, 0.05)
+            if (b // 2) % 2 == 0 or t0 > dur - 6:    # мелодия колокольчиком через такт
+                for pos, f in mel:
+                    st = t0 + pos * beat / 2 if b % 2 == 0 else None
+                    if st is not None:
+                        add(st, bell(f, 0.9, 0.09), 1.0, 0.75)
+                        add(st + beat * 0.75, bell(f, 0.6, 0.03), 0.6, 1.0)   # эхо
+    # подъём перед drop
+    a0, a1 = int((drop - 1.0) * sr), int(drop * sr)
+    rise = rng.standard_normal(a1 - a0)
+    rise = (rise - np.convolve(rise, np.ones(6) / 6, "same")) * np.linspace(0, 1, a1 - a0) ** 3 * 0.035
+    Lc[a0:a1] += rise
+    Rc[a0:a1] += rise
+    for ts in whooshes:
+        b0, b1 = int((ts - 0.3) * sr), min(n, int((ts + 0.15) * sr))
+        w = np.convolve(rng.standard_normal(b1 - b0), np.ones(25) / 25, "same") * np.sin(np.linspace(0, np.pi, b1 - b0)) ** 2
+        Lc[b0:b1] += 0.25 * w
+        Rc[b0:b1] += 0.25 * w
+    fade = int(1.2 * sr)
+    for ch_ in (Lc, Rc):
+        ch_[-fade:] *= np.linspace(1, 0, fade)
+    st_ = np.stack([Lc, Rc], 1)
+    st_ = np.tanh(st_ / (np.max(np.abs(st_)) + 1e-9) * 1.4) * 0.8      # мягкая компрессия
+    pcm = (st_ / np.max(np.abs(st_)) * 0.8 * 32767).astype(np.int16)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+
+
+def remix_audio(lang, name="sevoran_mix"):
+    """Заменить музыку в готовом ролике mix без перерендера картинки."""
+    vid = os.path.join(OUT_DIR, f"{name}_{lang}.mp4")
+    TA, TB = 3.0, 6.0
+    seg = clinic_len()
+    TC = TB + seg
+    TD = TC + 3.8
+    dur = TD + 4.2
+    audio = os.path.join(OUT_DIR, "sevoran_pop.wav")
+    make_music_pop(audio, dur, drop=TA, whooshes=(TA, TB, TC, TD))
+    tmp = vid + ".tmp.mp4"
+    src = os.path.join(ROOT, CLINIC_VIDEO)
+    dl = int(TB * 1000)
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", vid, "-i", audio]
+    if CLINIC_VIDEO_GAIN > 0:
+        cmd += ["-ss", str(CLINIC_VIDEO_IN), "-t", f"{seg:.2f}", "-i", src, "-filter_complex",
+                f"[2:a]aformat=channel_layouts=stereo,volume={CLINIC_VIDEO_GAIN * 0.5},afade=t=in:d=0.3,"
+                f"afade=t=out:st={seg - 0.5:.2f}:d=0.5,adelay={dl}|{dl}[cl];"
+                f"[1:a][cl]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]"]
+    else:
+        cmd += ["-map", "0:v", "-map", "1:a"]
+    cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{dur:.2f}", tmp]
+    subprocess.run(cmd, check=True)
+    os.replace(tmp, vid)
+    os.remove(audio)
+    print("Музыка заменена:", vid)
+
+
 def render_mix(lang):
     tx, mx = TEXTS[lang], MIX[lang]
     TA, TB = 3.0, 6.0                       # фото → мульт → видео
@@ -1134,7 +1257,7 @@ def render_mix(lang):
     saved, DUR = DUR, dur
     try:
         np.random.seed(11)
-        make_music(audio, whooshes=(TA, TB, TC, TD))
+        make_music(audio, whooshes=(TA, TB, TC, TD))   # заменяется на поп-трек в remix_audio()
     finally:
         DUR = saved
     src = os.path.join(ROOT, CLINIC_VIDEO)
@@ -1250,6 +1373,7 @@ def render_mix(lang):
     proc.wait()
     os.remove(audio)
     print("Готово:", out, f"({dur:.1f} c)")
+    remix_audio(lang)
 
 
 def render_video(lang, frame_fn=None, name="sevoran"):
@@ -1364,6 +1488,9 @@ if __name__ == "__main__":
             fn(ts, lang).save(os.path.join(OUT_DIR, f"preview_{lang}_{ts:.1f}.png"))
     elif args and args[0] == "maket":
         render_makets()
+    elif args and args[0] == "music":
+        for lang in (args[1:] or list(TEXTS)):
+            remix_audio(lang)
     elif args and args[0] == "mix":
         for lang in (args[1:] or list(TEXTS)):
             render_mix(lang)
