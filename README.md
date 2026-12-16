@@ -68,3 +68,9 @@ python3 make_sevoran.py preview kz 1.5 5 9 13
 ```
 python3 make_variants.py all        # или: music | short | qa | hooks | formats
 ```
+
+## Макет с мальчиком — `make_boy.py`
+
+Фото, цвета и композиция — из присланного макета (`assets/boy_template.jpg`), заменены только тексты и иконки преимуществ:
+`out/boy_maket_kz.png`, `out/boy_maket_ru.png` (1086×1448). Шрифты: Caveat Bold (рукописный, OFL) + Montserrat.
+Старые надписи стёрты: на гладком фоне — построчной заливкой, на нагруднике — OpenCV inpaint (`pip install opencv-python-headless`).
