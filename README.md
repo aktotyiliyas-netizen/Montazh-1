@@ -57,6 +57,8 @@ python3 make_sevoran.py preview kz 1.5 5 9 13
 | `out/sevoran_short_kz.mp4`, `_ru` | короткий 7,5 сек: фото → видео клиники → CTA (для Stories) |
 | `out/sevoran_qa_kz.mp4`, `_ru` | «Ата-ана сұрайды — дәрігер жауап береді», 3 вопроса, 22,6 сек |
 | `out/sevoran_calm_kz.mp4`, `_ru` | фото спокойной девочки + видео лечения + CTA, 16,9 сек (`make_variants.py calm`) |
+| `out/sevoran_slides_kz.mp4`, `_ru` | «сторис-слайды» на фото спокойного ребёнка: 5 слайдов, полоски прогресса, свайп, lo-fi, 14 сек (`make_variants.py slides`) |
+| `out/sevoran_calm_post_*.png`, `out/sevoran_calm_story_*.png` | макеты поста 4:5 и сторис с этим фото (`make_variants.py calm_maket`) |
 | `out/sevoran_hook{A,B,C,D}_kz.mp4` | ролик mix с 4 разными крючками для A/B-теста |
 | `out/sevoran_mix_4x5_*.mp4`, `out/sevoran_mix_1x1_*.mp4` | ролик mix для ленты 4:5 и 1:1 |
 

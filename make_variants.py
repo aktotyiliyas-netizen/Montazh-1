@@ -502,6 +502,118 @@ def render_calm(lang):
     reader.close()
 
 
+# ============ «Сторис-слайды» на фото спокойного ребёнка (без видео) ============
+SLIDES = {
+    "kz": {"hook": [["Шымкенттегі"], ["ата-аналарға!"]], "hook_hl": {"ата-аналарға!"},
+           "hook_sub": "Балаңыздың тісін ұйқыда, қорқынышсыз емдейміз"},
+    "ru": {"hook": [["Родители"], ["Шымкента!"]], "hook_hl": {"Шымкента!"},
+           "hook_sub": "Лечим зубы детям во сне — без страха"},
+}
+
+
+def story_bars(c, t, n, seg, t0=0.0):
+    gap, x0, y = 10, 50, 120
+    bw = (W - 2 * x0 - gap * (n - 1)) / n
+    for k in range(n):
+        x = x0 + k * (bw + gap)
+        paste(c, round_box(int(bw), 10, 5, (36, 33, 84, 70), shadow=False), x, y, center=False)
+        fill = clamp((t - t0 - k * seg) / seg)
+        if fill > 0.01:
+            paste(c, round_box(max(10, int(bw * fill)), 10, 5, VIOLET + (255,), shadow=False), x, y, center=False)
+
+
+def render_slides(lang):
+    tx, mx, sl = TEXTS[lang], MIX[lang], SLIDES[lang]
+    calm_img()
+    n, seg = 5, 2.7
+    dur = n * seg + 0.6
+    P = photo_layers()
+    crops = [(1.05, (0.60, 0.47)), (1.35, (0.62, 0.42)), (1.25, (0.75, 0.40)), (1.2, (0.45, 0.55))]
+    shade = S.fade_overlay(W, H, (24, 16, 60), 1050, 1920, 0, 200)
+
+    def slide_bg(k, u):
+        z, f = crops[k % len(crops)]
+        return cover(_calm["img"], W, H, zoom=z + 0.06 * u / seg, focus=f)
+
+    def slide(k, t, u):
+        if k == 0:                                        # 1) крючок
+            c = slide_bg(0, u)
+            c.alpha_composite(P["day"])
+            kinetic(c, sl["hook"], t, 0.15, 300, 110, NAVY, VIOLET_D, sl["hook_hl"], marker=YELLOW + (160,))
+            a = ease_out(prog(u, 0.9, 0.4))
+            sub = sl["hook_sub"]
+            for j, ln in enumerate(wrap(sub, 46, W - 160, "SemiBold")):
+                paste(c, text_img(ln, 46, NAVY, "SemiBold"), W / 2, 560 + j * 60, a)
+        elif k <= 3:                                      # 2–4) шаги
+            c = slide_bg(k, u)
+            c.alpha_composite(shade)
+            p = ease_back(prog(u, 0.1, 0.45))
+            tt = " ".join(mx["steps_title"][0])
+            tw = int(font(40, "ExtraBold").getlength(tt)) + 90
+            paste(c, round_box(tw, 84, 42, YELLOW + (255,)), W / 2, 260, clamp(p), p)
+            paste(c, text_img(tt, 40, NAVY, "ExtraBold"), W / 2, 256, clamp(p), p)
+            pc = ease_out(prog(u, 0.25, 0.5))
+            y = 1450 + (1 - pc) * 300
+            paste(c, round_box(960, 300, 54, (255, 255, 255, 250)), W / 2, y, pc)
+            paste(c, S.step_icon(k - 1, t, 190), W / 2 - 480 + 150, y, pc, scale=0.7 + 0.3 * ease_back(prog(u, 0.4, 0.5)))
+            paste(c, round_box(70, 70, 35, CORAL + (255,), shadow=False), W / 2 - 480 + 70, y - 100, pc)
+            paste(c, text_img(str(k), 40, WHITE, "ExtraBold"), W / 2 - 480 + 70, y - 104, pc)
+            lines = wrap(mx["steps"][k - 1], 54, 600, "Bold")
+            for j, ln in enumerate(lines):
+                st = 0.5 + j * 0.15
+                al = pc * ease_out(prog(u, st, 0.35))
+                paste(c, text_img(ln, 54, NAVY, "Bold"), W / 2 - 480 + 280 + (1 - al) * 40,
+                      y - len(lines) * 35 + j * 70 - 6, al, center=False)
+        else:                                             # 5) призыв
+            c = _calm["blur"].copy()
+            S.floating_stars(c, t, ease_out(prog(u, 0, 0.6)))
+            kinetic(c, [tx["cta"][0:1], tx["cta"][1:2]], t, k * seg + 0.1, 360, 104, NAVY, VIOLET_D, set(tx["cta"][1:2]))
+            a = ease_out(prog(u, 0.2, 0.4))
+            paste(c, CLOUD, W / 2, 960, a, scale=0.5)
+            paste(c, tooth_char(0, 1, 1, t), W / 2, 830, a, scale=0.38 * (1 + 0.02 * math.sin(t * 2.4)))
+            zzz(c, W / 2 + 140, 770, t, a)
+            S.cta_block(c, t, tx, 1190, k * seg + 0.4)
+        return c
+
+    def frame(t):
+        k = min(n - 1, int(t // seg))
+        u = t - k * seg
+        c = slide(k, t, u)
+        sw = 0.28
+        if k > 0 and u < sw:                              # «свайп»: новый слайд въезжает справа
+            prev = slide(k - 1, t, seg + u)
+            p = ease_in_out(u / sw)
+            mixed = Image.new("RGBA", (W, H))
+            mixed.alpha_composite(prev, (int(-W * p * 0.35), 0))
+            mixed.alpha_composite(Image.new("RGBA", (W, H), (0, 0, 0, int(90 * p))))
+            mixed.alpha_composite(c, (int(W * (1 - p)), 0))
+            c = mixed
+        story_bars(c, t, n, seg)
+        dark = 1 <= k <= 3 and not (u < 0.28)
+        disclaimer(c, tx, col=(255, 255, 255, 220) if dark else NAVY + (170,))
+        return c
+
+    encode(os.path.join(OUT_DIR, f"sevoran_slides_{lang}.mp4"), dur, frame, music_lofi, seg,
+           tuple(seg * k for k in range(1, n)))
+
+
+def render_calm_makets():
+    """Макеты поста 4:5 и сторис с фото спокойного ребёнка."""
+    calm_img()
+    saved = (S.photo, S.PHOTO_FOCUS)
+    S.photo, S.PHOTO_FOCUS = (lambda: _calm["img"]), CALM_FOCUS
+    try:
+        for lang in TEXTS:
+            old = TEXTS[lang]["photo_hook"]
+            TEXTS[lang]["photo_hook"] = " ".join(" ".join(l) for l in CALM[lang]["hook"])
+            S.maket_photo_post(lang).save(os.path.join(OUT_DIR, f"sevoran_calm_post_{lang}.png"))
+            S.maket_photo_story(lang).save(os.path.join(OUT_DIR, f"sevoran_calm_story_{lang}.png"))
+            TEXTS[lang]["photo_hook"] = old
+    finally:
+        S.photo, S.PHOTO_FOCUS = saved
+    print("Макеты: out/sevoran_calm_post_*.png, out/sevoran_calm_story_*.png")
+
+
 # ============================ КРЮЧКИ A/B ============================
 HOOKS_KZ = {
     "A": ([["Бала", "жыламайды,"], ["сіз", "уайымдамайсыз"]], {"жыламайды,"}),
@@ -553,6 +665,11 @@ if __name__ == "__main__":
     if what in ("calm", "all"):
         for lg in langs:
             render_calm(lg)
+    if what in ("slides", "all"):
+        for lg in langs:
+            render_slides(lg)
+    if what in ("calm_maket", "all"):
+        render_calm_makets()
     if what in ("hooks", "all"):
         render_hooks()
     if what.startswith("preview_"):      # preview_short kz 1 3 6
