@@ -273,6 +273,41 @@ def music_warm(path, dur, drop=3.0, whooshes=()):
     m.save(path, lowpass=2, drive=1.1)
 
 
+def music_marimba(path, dur, drop=3.0, whooshes=()):
+    """Яркий поп: маримба, прыгучий бас, хлопки, 118 BPM (C–G–Am–F)."""
+    m = Mix(dur)
+    beat, bars = grid(dur, 118, drop)
+    chords = [[261.63, 329.63, 392.0], [196.0, 246.94, 293.66], [220.0, 261.63, 329.63], [174.61, 220.0, 261.63]]
+    bass = [65.41, 49.0, 55.0, 43.65]
+    riff = [0, 2, 1, 2, 0, 2, 1, 0]
+
+    def marimba(f, d=0.5):
+        s_, a = _env(int(d * SR), 0.002)
+        return a * (np.sin(2 * np.pi * f * s_) + 0.25 * np.sin(2 * np.pi * 4 * f * s_) * np.exp(-s_ * 30)) * np.exp(-s_ * 9)
+
+    for b, t0 in bars:
+        ch = chords[b % 4]
+        on = t0 >= drop
+        for e, idx in enumerate(riff):
+            m.add(t0 + e * beat / 2, marimba(ch[idx] * 2), 0.16 if on else 0.12, pan=0.3 if e % 2 else -0.3)
+        if on:
+            for k in range(4):
+                m.add(t0 + k * beat, kick(0.3, 50, 90, 12), 0.6 if k % 2 == 0 else 0.35)
+                m.add(t0 + (k + 0.5) * beat, pluck(bass[b % 4], 0.3, decay=6, harm=4, bright=1), 0.35)
+                if k % 2:
+                    for j in range(3):   # хлопок из 3 слоёв
+                        m.add(t0 + k * beat + j * 0.008, noise(0.12, 28, hp=5), 0.07)
+                m.add(t0 + (k + 0.5) * beat, noise(0.04, 80, hp=2), 0.04, pan=0.4)
+            if b % 2 == 1:
+                for e, f in enumerate([ch[2] * 2, ch[1] * 4, ch[2] * 4]):
+                    m.add(t0 + (3 + e / 3) * beat, bell(f, 0.6, 4), 0.06, pan=0.5)
+    r = noise(0.8, 0, hp=4)
+    r *= np.linspace(0, 1, len(r)) ** 3
+    m.add(drop - 0.8, r, 0.05)
+    m.whooshes(whooshes, 0.2)
+    m.save(path, drive=1.4)
+
+
 STYLES = {"lullaby": music_lullaby, "lofi": music_lofi, "dynamic": music_dynamic, "dombyra": music_dombyra}
 
 
@@ -902,6 +937,231 @@ def fit(text, size, weight="Bold", max_w=W - 120):
     return S.fit_size(text, size, max_w, weight)
 
 
+# ======= «SMILE»: стикеры, конфетти, страх → улыбка + видео клиники =======
+SMILE_PHOTO = "assets/smile_photo.jpg"
+SMILE_FOCUS = (0.57, 0.52)
+BLUE, BLUE_D, SKY_L, SUN = (96, 138, 232), (38, 66, 160), (220, 232, 255), (255, 206, 72)
+CANDY = (255, 128, 160)
+SMILE = {
+    "kz": {"fear": "Қорқыныш", "joy": "Күлкі!", "hook": [["Қорқыныштан", "—"], ["күлкіге!"]], "hook_hl": {"күлкіге!"},
+           "caps": [["Біздің клиникада", "нақты емдеу"], ["Бала тыныш", "ұйықтайды"], ["Дәрігерлер жұмыста"]],
+           "title": [["Біз", "үшін", "бастысы", "—"], ["бала", "күлкісі"]], "title_hl": {"күлкісі"},
+           "chips": ["Маска арқылы — инесіз", "Анестезиолог бақылайды", "Бір келуде — барлық тіс"],
+           "cta": [["Балаңыздың"], ["күлкісі", "үшін!"]], "cta_hl": {"күлкісі"}, "badge": "СЕВОРАН"},
+    "ru": {"fear": "Страх", "joy": "Улыбка!", "hook": [["От", "страха", "—"], ["к", "улыбке!"]], "hook_hl": {"улыбке!"},
+           "caps": [["Реальное лечение", "в нашей клинике"], ["Малыш", "спокойно спит"], ["Врачи за работой"]],
+           "title": [["Для", "нас", "главное", "—"], ["улыбка", "ребёнка"]], "title_hl": {"улыбка"},
+           "chips": ["Через маску — без уколов", "Анестезиолог следит", "Все зубы — за один визит"],
+           "cta": [["Ради", "улыбки"], ["вашего", "малыша!"]], "cta_hl": {"улыбки"}, "badge": "СЕВОРАН"},
+}
+_sm = {}
+
+
+def smile_imgs():
+    if not _sm:
+        _sm["joy"] = Image.open(os.path.join(ROOT, SMILE_PHOTO)).convert("RGB")
+        fear = photo()
+        g = fear.convert("L").convert("RGB")
+        _sm["fear"] = Image.blend(fear, g, 0.65)                       # «страх» — почти ч/б
+        bg = cover(_sm["joy"], W, H, zoom=1.2, focus=SMILE_FOCUS).filter(ImageFilter.GaussianBlur(26))
+        bg.alpha_composite(Image.new("RGBA", (W, H), SKY_L + (200,)))
+        _sm["blur"] = bg
+        _sm["top"] = S.fade_overlay(W, H, (255, 255, 255), 420, 860, 240, 0)
+        _sm["bot"] = S.fade_overlay(W, H, (16, 28, 80), 1250, 1920, 0, 210)
+    return _sm
+
+
+def sticker(c, text, cx, cy, size, bg, fg, p, angle=0.0, wobble=0.0):
+    """Наклейка: плашка с белой обводкой и тенью; появляется с отскоком."""
+    if p <= 0:
+        return
+    key = ("st", text, size, bg, fg)
+    if key not in _sm:
+        f = font(size, "ExtraBold")
+        tw = int(f.getlength(text))
+        w, h = tw + size * 2, int(size * 1.9)
+        img = Image.new("RGBA", (w + 24, h + 24), (0, 0, 0, 0))
+        img.alpha_composite(round_box(w + 24, h + 24, (h + 24) // 2, (255, 255, 255, 255), shadow=False))
+        img.alpha_composite(round_box(w, h, h // 2, bg + (255,), shadow=False), (12, 12))
+        ti = text_img(text, size, fg, "ExtraBold")
+        img.alpha_composite(ti, (12 + (w - ti.width) // 2, 12 + (h - ti.height) // 2))
+        sh = round_box(w + 24, h + 24, (h + 24) // 2, (0, 0, 0, 0))
+        out = sh.copy()
+        out.alpha_composite(img, (40, 40))
+        _sm[key] = out
+    sc = ease_back(p)
+    paste(c, _sm[key], cx, cy, clamp(p * 2), sc, angle=angle + wobble)
+
+
+def burst(c, cx, cy, t0, t, n=14, cols=(SUN, CANDY, BLUE, WHITE)):
+    u = t - t0
+    if u < 0 or u > 1.2:
+        return
+    lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(lay)
+    for k in range(n):
+        ang = k / n * 2 * math.pi + 0.3
+        dist = 60 + 330 * ease_out(u / 1.2)
+        x, y = cx + math.cos(ang) * dist, cy + math.sin(ang) * dist
+        r = (22 if k % 2 else 14) * (1 - u / 1.2)
+        col = cols[k % len(cols)]
+        S.star(d, x, y, r, col + (255,)) if k % 3 else d.ellipse((x - r * .6, y - r * .6, x + r * .6, y + r * .6), fill=col + (255,))
+    c.alpha_composite(lay)
+
+
+def confetti(c, t, t0, a=1.0):
+    u = t - t0
+    if u < 0:
+        return
+    lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    rng = np.random.default_rng(21)
+    for k in range(46):
+        x0, sp, ph, sz = rng.uniform(0, W), rng.uniform(260, 520), rng.uniform(0, 6), rng.uniform(14, 26)
+        y = -60 + (u * sp + rng.uniform(0, 400)) % (H + 120)
+        x = x0 + 40 * math.sin(u * 2 + ph)
+        col = [SUN, CANDY, BLUE, (120, 220, 170)][k % 4]
+        piece = Image.new("RGBA", (int(sz * 2), int(sz)), col + (int(230 * a),))
+        piece = piece.rotate((u * 220 + ph * 60) % 360, expand=True)
+        lay.alpha_composite(piece, (int(x), int(y)))
+    c.alpha_composite(lay)
+
+
+def badge_round(c, text, cx, cy, r, t, a):
+    key = ("badge", text, r)
+    if key not in _sm:
+        s = 2
+        n = r * 2 * s
+        img = Image.new("RGBA", (n + 40, n + 40), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        pts = []
+        for k in range(48):     # «зубчатый» край наклейки
+            ang = k / 48 * 2 * math.pi
+            rr = (r if k % 2 == 0 else r * 0.92) * s
+            pts.append((n / 2 + 20 + rr * math.cos(ang), n / 2 + 20 + rr * math.sin(ang)))
+        d.polygon(pts, fill=SUN + (255,))
+        f = font(int(r * 0.34) * s, "Black")
+        tw = f.getlength(text)
+        d.text((n / 2 + 20 - tw / 2, n / 2 + 20 - r * 0.32 * s), text, font=f, fill=BLUE_D)
+        S.star(d, n / 2 + 20, n / 2 + 20 + r * 0.42 * s, r * 0.16 * s, (255, 255, 255, 255))
+        _sm[key] = img.resize(((n + 40) // s, (n + 40) // s), Image.LANCZOS)
+    paste(c, _sm[key], cx, cy, a, ease_back(a), angle=8 * math.sin(t * 1.5))
+
+
+def render_smile(lang):
+    tx, sm = TEXTS[lang], SMILE[lang]
+    I = smile_imgs()
+    TA = 3.4
+    seg = S.clinic_len()
+    TB = TA + seg
+    TC = TB + 4.2
+    dur = TC + 4.4
+    reader = S.ClinicReader(os.path.join(ROOT, S.CLINIC_VIDEO), S.CLINIC_VIDEO_IN,
+                            grade="eq=saturation=1.12:contrast=1.05:brightness=0.02")
+    L = clinic_layers()
+    cap_len = seg / len(sm["caps"])
+
+    def joy_frame(t, zoom):
+        return cover(I["joy"], W, H, zoom=zoom, focus=SMILE_FOCUS)
+
+    def frame(t):
+        if t < TA:                                       # 1) страх → улыбка
+            fear = cover(I["fear"], W, H, zoom=1.14 + 0.05 * t, focus=(S.PHOTO_FOCUS[0], 0.2))
+            joy = joy_frame(t, 1.1 + 0.04 * t)
+            p = ease_in_out(prog(t, 1.4, 0.5))              # диагональная шторка
+            if p <= 0:
+                c = fear
+            elif p >= 1:
+                c = joy
+            else:
+                m = Image.new("L", (W, H), 0)
+                off = -H + p * (W + 2 * H)
+                ImageDraw.Draw(m).polygon([(off, H), (off + H, 0), (-W, 0), (-W, H)], fill=255)
+                c = fear.copy()
+                j = joy.copy()
+                j.putalpha(m)
+                c.alpha_composite(j)
+                lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                ImageDraw.Draw(lay).line([(off, H), (off + H, 0)], fill=SUN + (255,), width=26)
+                c.alpha_composite(lay)
+            c.alpha_composite(I["top"])
+            if t < 1.6:
+                sticker(c, sm["fear"], 300, 1150, 52, (120, 120, 130), WHITE, prog(t, 0.2, 0.4) * (1 - prog(t, 1.4, 0.2)),
+                        angle=-8, wobble=2 * math.sin(t * 30))
+            sticker(c, sm["joy"], 760, 1200, 60, SUN, BLUE_D, prog(t, 1.8, 0.45), angle=7, wobble=3 * math.sin(t * 3))
+            burst(c, 760, 1200, 1.8, t)
+            kinetic(c, sm["hook"], t, 0.2, 260, 110, BLUE_D, BLUE, sm["hook_hl"], step=0.15,
+                    marker=SUN + (170,))
+        elif t < TB:                                     # 2) видео клиники
+            c = reader.next().copy()
+            c.alpha_composite(I["bot"])
+            u = t - TA
+            badge_round(c, sm["badge"], 880, 330, 120, t, ease_out(prog(u, 0.3, 0.5)) * (1 - prog(t, TB - 0.3, 0.3)))
+            k = min(len(sm["caps"]) - 1, int(u // cap_len))
+            cu = u - k * cap_len
+            out = 1 - ease_in_out(prog(cu, cap_len - 0.25, 0.25))
+            lines = sm["caps"][k]
+            cols = [(BLUE, WHITE), (SUN, BLUE_D), (CANDY, WHITE)]
+            for j, ln in enumerate(lines):
+                bg, fg = cols[(k + j) % 3]
+                sticker(c, ln, W / 2 + (j * 2 - 1) * 30 * (len(lines) > 1), 1450 + j * 130,
+                        54, bg, fg, prog(cu, 0.1 + j * 0.15, 0.4) * out, angle=(-3 if (k + j) % 2 else 3))
+        elif t < TC:                                     # 3) улыбка + «наклейки»-преимущества
+            u = t - TB
+            c = joy_frame(t, 1.18 + 0.05 * u / 4)
+            c.alpha_composite(I["top"])
+            kinetic(c, sm["title"], t, TB + 0.15, 230, 88, BLUE_D, BLUE, sm["title_hl"], marker=SUN + (170,),
+                    t_out=TC - 0.3)
+            spots = [(380, 1360, -5), (700, 1530, 4), (400, 1700, -3)]
+            cols = [(BLUE, WHITE), (SUN, BLUE_D), (CANDY, WHITE)]
+            for k, chip in enumerate(sm["chips"]):
+                x, y, ang = spots[k]
+                bg, fg = cols[k]
+                sz = 46
+                while font(sz, "ExtraBold").getlength(chip) > 720 and sz > 30:
+                    sz -= 2
+                x = min(max(x, 60 + font(sz, "ExtraBold").getlength(chip) / 2 + sz),
+                        W - 60 - font(sz, "ExtraBold").getlength(chip) / 2 - sz)
+                p = prog(u, 0.6 + k * 0.45, 0.45) * (1 - prog(t, TC - 0.3, 0.3))
+                sticker(c, chip, x, y + 8 * math.sin(t * 2 + k), sz, bg, fg, p, angle=ang)
+                burst(c, x, y, TB + 0.6 + k * 0.45, t, n=10)
+        else:                                            # 4) призыв + конфетти
+            u = t - TC
+            c = I["blur"].copy()
+            confetti(c, t, TC, ease_out(prog(u, 0, 0.5)))
+            kinetic(c, sm["cta"], t, TC + 0.15, 300, 104, BLUE_D, BLUE, sm["cta_hl"], marker=SUN + (170,))
+            a = ease_out(prog(u, 0.3, 0.5))
+            # круглое фото-«наклейка»
+            ph = cover(I["joy"], 460, 460, zoom=1.6, focus=(0.56, 0.5))
+            m = Image.new("L", (920, 920), 0)
+            ImageDraw.Draw(m).ellipse((0, 0, 919, 919), fill=255)
+            ph.putalpha(m.resize((460, 460), Image.LANCZOS))
+            ring = round_box(500, 500, 250, (255, 255, 255, 255))
+            paste(c, ring, W / 2, 790, a, ease_back(prog(u, 0.3, 0.5)), angle=-4)
+            paste(c, ph, W / 2, 790, a, ease_back(prog(u, 0.3, 0.5)), angle=-4)
+            badge_round(c, sm["badge"], W / 2 + 230, 600, 90, t, ease_out(prog(u, 0.8, 0.4)))
+            p = ease_back(prog(u, 0.7, 0.6))
+            if p > 0:
+                pulse = 1 + 0.04 * math.sin(u * 2 * math.pi * 1.6) * prog(u, 1.3, 0.3)
+                paste(c, round_box(760, 160, 80, BLUE + (255,)), W / 2, 1200, clamp(p), p * pulse, angle=-2)
+                paste(c, text_img(tx["button"], fit(tx["button"], 64, "ExtraBold", 620), WHITE, "ExtraBold"),
+                      W / 2, 1194, clamp(p), p * pulse, angle=-2)
+            a2 = ease_out(prog(u, 1.0, 0.5))
+            y = 1360
+            for line, sz, wt, col in ((S.CLINIC_NAME, 52, "ExtraBold", BLUE_D), (tx["address"], 38, "SemiBold", NAVY),
+                                      (S.CLINIC_PHONE, 44, "Bold", BLUE_D)):
+                if line:
+                    paste(c, text_img(line, sz, col, wt), W / 2, y + (1 - a2) * 30, a2)
+                    y += sz + 22
+        for tc in (TA, TB, TC):
+            iris(c, t, tc, BLUE if tc != TB else SUN)
+        disclaimer(c, tx, col=(255, 255, 255, 225) if TA <= t < TB else NAVY + (170,))
+        return c
+
+    encode(os.path.join(OUT_DIR, f"sevoran_smile_{lang}.mp4"), dur, frame, music_marimba, TA, (TA, TB, TC),
+           clinic_at=TA, clinic_len_=seg)
+    reader.close()
+
+
 # ============================ КРЮЧКИ A/B ============================
 HOOKS_KZ = {
     "A": ([["Бала", "жыламайды,"], ["сіз", "уайымдамайсыз"]], {"жыламайды,"}),
@@ -963,6 +1223,9 @@ if __name__ == "__main__":
             render_warm(lg)
     if what.startswith("wprev"):
         pass
+    if what in ("smile", "all"):
+        for lg in langs:
+            render_smile(lg)
     if what in ("hooks", "all"):
         render_hooks()
     if what.startswith("preview_"):      # preview_short kz 1 3 6
