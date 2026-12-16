@@ -144,14 +144,16 @@ def font(size, weight="Bold"):
 _text_cache = {}
 
 
-def text_img(text, size, color, weight="Bold"):
-    key = (text, size, color, weight)
+def text_img(text, size, color, weight="Bold", stroke=0):
+    key = (text, size, color, weight, stroke)
     if key not in _text_cache:
         f = font(size, weight)
         l, _, r, _ = f.getbbox(text)
         asc, desc = f.getmetrics()
-        img = Image.new("RGBA", (r - l + 8, asc + desc + 8), (0, 0, 0, 0))
-        ImageDraw.Draw(img).text((4 - l, 4), text, font=f, fill=color)
+        pd = 4 + stroke
+        img = Image.new("RGBA", (r - l + 2 * pd, asc + desc + 2 * pd), (0, 0, 0, 0))
+        ImageDraw.Draw(img).text((pd - l, pd), text, font=f, fill=color,
+                                 stroke_width=stroke, stroke_fill=(20, 12, 50, 170))
         _text_cache[key] = img
     return _text_cache[key]
 
@@ -710,7 +712,7 @@ def maket_post(lang):
 
 
 # ------------------------------ music ------------------------------
-def make_music(path, sr=44100):
+def make_music(path, sr=44100, whooshes=None):
     """Спокойная «колыбельная»: тревожные такты в начале, затем мягкая мелодия."""
     n = int(DUR * sr)
     tt = np.arange(n) / sr
@@ -744,7 +746,7 @@ def make_music(path, sr=44100):
         t0 += bar
         k += 1
     # «вжух» на сменах сцен
-    for ts in (T2, T3, T4):
+    for ts in (whooshes or (T2, T3, T4)):
         a0, a1 = int((ts - 0.3) * sr), int((ts + 0.1) * sr)
         s = np.linspace(0, 1, a1 - a0)
         noise = np.convolve(np.random.randn(a1 - a0), np.ones(30) / 30, "same")
@@ -979,6 +981,277 @@ def render_clinic(lang):
     print("Готово:", out, f"({dur:.1f} c)")
 
 
+# ============ «MIX»: мульт-анимация + реальное видео в середине ============
+MIX = {
+    "kz": {
+        "hook": [["Тіс", "емдеу", "—"], ["балаға", "стресс", "пе?"]],
+        "hook_hl": {"стресс"},
+        "pill": "Шешімі бар!",
+        "sol": [["Севоран", "газымен"], ["ұйқыда", "емдейміз"]],
+        "sol_hl": {"ұйқыда"},
+        "caps": [(["Бала", "тыныш", "ұйықтайды"], {"тыныш"}),
+                 (["Анестезиолог", "үнемі", "қасында"], {"Анестезиолог"}),
+                 (["Барлық", "тіс", "—", "бір", "келуде"], {"бір", "келуде"})],
+        "steps_title": [["Қалай", "өтеді?"]],
+        "steps": ["Маска арқылы тәтті ұйықтайды", "Дәрігер емдейді, анестезиолог бақылайды",
+                  "Оянады да, үйге қайтады"],
+        "cta": [["Балаңыз"], ["күлімдеп", "жүрсін!"]],
+        "cta_hl": {"күлімдеп"},
+    },
+    "ru": {
+        "hook": [["Лечение", "зубов", "—"], ["стресс", "для", "ребёнка?"]],
+        "hook_hl": {"стресс"},
+        "pill": "Есть решение!",
+        "sol": [["Лечим", "во", "сне"], ["под", "Севораном"]],
+        "sol_hl": {"во", "сне"},
+        "caps": [(["Малыш", "спокойно", "спит"], {"спокойно"}),
+                 (["Анестезиолог", "всегда", "рядом"], {"Анестезиолог"}),
+                 (["Все", "зубы", "—", "за", "один", "визит"], {"один", "визит"})],
+        "steps_title": [["Как", "это", "проходит?"]],
+        "steps": ["Засыпает через маску", "Врач лечит, анестезиолог следит", "Просыпается и едет домой"],
+        "cta": [["Сохраним", "улыбку"], ["вашего", "малыша!"]],
+        "cta_hl": {"улыбку"},
+    },
+}
+
+
+def kinetic(c, lines, t, t0, y0, size, col, hl_col, hl=(), step=0.09, t_out=None, marker=None, stroke=0,
+            weight="ExtraBold", max_w=W - 100):
+    """Кинетическая типографика: слова выпрыгивают по одному, ключевые — цветом и маркером."""
+    idx = 0
+    split = []
+    for words in lines:   # длинную строку делим на две, чтобы не мельчить шрифт
+        if len(words) > 1 and fit_size(" ".join(words), size, max_w, weight) < size * 0.85:
+            k = min(range(1, len(words)), key=lambda j: abs(len(" ".join(words[:j])) - len(" ".join(words[j:]))))
+            split += [words[:k], words[k:]]
+        else:
+            split.append(words)
+    for li, words in enumerate(split):
+        sz = fit_size(" ".join(words), size, max_w, weight)
+        f = font(sz, weight)
+        space = f.getlength(" ")
+        widths = [f.getlength(w) for w in words]
+        x = W / 2 - (sum(widths) + space * (len(words) - 1)) / 2
+        y = y0 + li * size * 1.2
+        for w, ww in zip(words, widths):
+            st = t0 + idx * step
+            p = prog(t, st, 0.38)
+            a = clamp(p * 3)
+            if t_out is not None:
+                a *= 1 - ease_in_out(prog(t, t_out, 0.3))
+            if a > 0:
+                is_hl = w in hl
+                if is_hl and marker:
+                    mw = int((ww + 24) * ease_out(prog(t, st + 0.2, 0.35)))
+                    if mw > 4:
+                        mh = int(sz * 0.42)
+                        bar = Image.new("RGBA", (mw, mh), (0, 0, 0, 0))
+                        ImageDraw.Draw(bar).rounded_rectangle((0, 0, mw - 1, mh - 1), mh // 2, fill=marker)
+                        paste(c, bar, x - 12, y + sz * 0.12, a, center=False)
+                im = text_img(w, sz, hl_col if is_hl else col, weight, stroke)
+                paste(c, im, x + ww / 2, y + (1 - ease_out(p)) * 40, a, scale=0.35 + 0.65 * ease_back(p))
+            x += ww + space
+            idx += 1
+
+
+def iris(c, t, tc, col=VIOLET, d=0.3):
+    """Переход «диафрагма»: круг закрывает кадр к tc, после tc — растворяется."""
+    if tc - d < t < tc:
+        r = int(1150 * ease_in_out(prog(t, tc - d, d)))
+        lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ImageDraw.Draw(lay).ellipse((W / 2 - r, H / 2 - r, W / 2 + r, H / 2 + r), fill=col + (255,))
+        c.alpha_composite(lay)
+    elif tc <= t < tc + d:
+        c.alpha_composite(Image.new("RGBA", (W, H), col + (int(255 * (1 - ease_out(prog(t, tc, d)))),)))
+
+
+def step_icon(kind, t, size=170):
+    s = 2
+    n = size * s
+    img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.ellipse((0, 0, n - 1, n - 1), fill=(238, 232, 255, 255))
+    if kind == 0:      # маска + «облачка газа»
+        d.rounded_rectangle((n * .26, n * .36, n * .74, n * .72), n * .16, fill=WHITE + (255,),
+                            outline=VIOLET + (255,), width=6 * s)
+        d.line([(n * .12, n * .48), (n * .26, n * .5)], fill=VIOLET + (255,), width=5 * s)
+        d.line([(n * .74, n * .5), (n * .88, n * .48)], fill=VIOLET + (255,), width=5 * s)
+        d.line([(n * .5, n * .72), (n * .5, n * .9)], fill=SKY + (255,), width=9 * s)
+        for k in range(3):
+            ph = (t * 0.9 + k / 3) % 1
+            r = n * (0.03 + 0.03 * ph)
+            cx, cy = n * (0.42 + 0.08 * k), n * (0.34 - 0.22 * ph)
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=SKY + (int(255 * (1 - ph)),))
+    elif kind == 1:    # монитор с бегущей кардиограммой
+        d.rounded_rectangle((n * .18, n * .26, n * .82, n * .70), n * .06, fill=NAVY + (255,))
+        pts = []
+        for k in range(41):
+            u = k / 40
+            ph = (u * 2 - t * 1.2) % 1
+            yv = 0
+            if 0.40 < ph < 0.44:
+                yv = -0.14
+            elif 0.44 < ph < 0.48:
+                yv = 0.08
+            pts.append((n * (.22 + .56 * u), n * (.50 + yv)))
+        d.line(pts, fill=(90, 230, 150, 255), width=4 * s, joint="curve")
+        d.rectangle((n * .44, n * .70, n * .56, n * .78), fill=NAVY + (255,))
+        d.rounded_rectangle((n * .34, n * .77, n * .66, n * .81), 4 * s, fill=NAVY + (255,))
+    else:              # дом + солнце с вращающимися лучами
+        sx, sy, sr = n * .70, n * .30, n * .09
+        for k in range(8):
+            a = t * 1.5 + k * math.pi / 4
+            d.line([(sx + math.cos(a) * sr * 1.4, sy + math.sin(a) * sr * 1.4),
+                    (sx + math.cos(a) * sr * 1.9, sy + math.sin(a) * sr * 1.9)], fill=YELLOW + (255,), width=4 * s)
+        d.ellipse((sx - sr, sy - sr, sx + sr, sy + sr), fill=YELLOW + (255,))
+        d.polygon([(n * .22, n * .52), (n * .45, n * .32), (n * .68, n * .52)], fill=PINK + (255,))
+        d.rectangle((n * .28, n * .52, n * .62, n * .78), fill=WHITE + (255,), outline=VIOLET + (255,), width=5 * s)
+        d.rounded_rectangle((n * .40, n * .60, n * .50, n * .78), 4 * s, fill=VIOLET + (255,))
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def floating_stars(c, t, a=1.0):
+    lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(lay)
+    for k in range(14):
+        ph = (t * 0.12 + k * 0.137) % 1
+        x = (k * 173) % W + 30 * math.sin(t + k)
+        y = H * (1.05 - ph * 1.1)
+        star(d, x, y, 10 + (k % 3) * 6, (YELLOW if k % 2 else WHITE) + (int(200 * a * math.sin(math.pi * ph)),))
+    c.alpha_composite(lay)
+
+
+def render_mix(lang):
+    tx, mx = TEXTS[lang], MIX[lang]
+    TA, TB = 3.0, 6.0                       # фото → мульт → видео
+    seg = clinic_len()
+    TC = TB + seg                           # видео → шаги
+    TD = TC + 3.8                           # шаги → CTA
+    dur = TD + 4.2
+    out = os.path.join(OUT_DIR, f"sevoran_mix_{lang}.mp4")
+    audio = os.path.join(OUT_DIR, "sevoran_music.wav")
+    global DUR
+    saved, DUR = DUR, dur
+    try:
+        np.random.seed(11)
+        make_music(audio, whooshes=(TA, TB, TC, TD))
+    finally:
+        DUR = saved
+    src = os.path.join(ROOT, CLINIC_VIDEO)
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+           "-r", str(FPS), "-i", "-", "-i", audio]
+    if CLINIC_VIDEO_GAIN > 0:
+        dl = int(TB * 1000)
+        cmd += ["-ss", str(CLINIC_VIDEO_IN), "-t", f"{seg:.2f}", "-i", src, "-filter_complex",
+                f"[2:a]aformat=channel_layouts=mono,volume={CLINIC_VIDEO_GAIN},afade=t=in:d=0.3,"
+                f"afade=t=out:st={seg - 0.5:.2f}:d=0.5,adelay={dl}|{dl}[cl];"
+                f"[1:a][cl]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]"]
+    else:
+        cmd += ["-map", "0:v", "-map", "1:a"]
+    cmd += ["-c:a", "aac", "-b:a", "160k", "-c:v", "libx264", "-preset", "slow", "-crf", "18",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-t", f"{dur:.2f}", out]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    reader = ClinicReader(src, CLINIC_VIDEO_IN)
+    P, L = photo_layers(), clinic_layers()
+    total = int(dur * FPS)
+    for i in range(total):
+        t = i / FPS
+        if t < TA:                                       # 1) фото-крючок
+            c = cover(photo(), W, H, zoom=1.14 + 0.1 * ease_in_out(prog(t, 0, TA)), focus=(PHOTO_FOCUS[0], 0.2))
+            c.alpha_composite(P["bottom"])
+            c.alpha_composite(P["day"])
+            kinetic(c, mx["hook"], t, 0.15, 250, 104, NAVY, CORAL, mx["hook_hl"], marker=YELLOW + (150,))
+            disclaimer(c, tx)
+        elif t < TB:                                     # 2) мульт: зуб засыпает
+            c = Image.new("RGBA", (W, H))
+            draw_bg(c, t, 1.0)
+            u = t - TA
+            p = ease_back(prog(u, 0.15, 0.45))
+            pw = int(font(40, "ExtraBold").getlength(mx["pill"])) + 90
+            paste(c, round_box(pw, 84, 42, YELLOW + (255,)), W / 2, 270, clamp(p), p, angle=-3 * p)
+            paste(c, text_img(mx["pill"], 40, NAVY, "ExtraBold"), W / 2, 266, clamp(p), p, angle=-3 * p)
+            kinetic(c, mx["sol"], t, TA + 0.45, 430, 100, NAVY, VIOLET_D, mx["sol_hl"], t_out=TB - 0.3,
+                    marker=YELLOW + (170,))
+            fear = 1 - ease_in_out(prog(u, 0.6, 0.5))
+            sleep = ease_in_out(prog(u, 0.9, 0.8))
+            ap = ease_out(prog(u, 0.0, 0.4))
+            paste(c, CLOUD, W / 2, 1450, ap)
+            paste(c, tooth_char(fear, sleep, prog(u, 1.3, 0.6), t), W / 2 + 6 * math.sin(t * 40) * fear,
+                  1150 + (1 - ap) * 200, ap, scale=1 + 0.025 * math.sin(t * 2.4) * sleep)
+            moon(c, 190, 800, ap)
+            if sleep > 0.6:
+                zzz(c, W / 2 + 230, 980, t, 1.0)
+            disclaimer(c, tx)
+        elif t < TC:                                     # 3) реальное видео лечения
+            c = reader.next().copy()
+            c.alpha_composite(L["shade"])
+            a, dy = in_out(t, TB + 0.2, TC - 0.2)
+            tag = CLINIC_NAME or tx["real_tag"]
+            tw = int(font(34, "ExtraBold").getlength(tag)) + 100
+            paste(c, round_box(tw, 70, 35, CORAL + (255,), shadow=False), W / 2, 260 + dy, a)
+            paste(c, text_img(tag, 34, WHITE, "ExtraBold"), W / 2 + 16, 256 + dy, a)
+            paste(c, round_box(18, 18, 9, WHITE + (255,), shadow=False), W / 2 - tw / 2 + 40, 260 + dy,
+                  a * (0.55 + 0.45 * math.sin(t * 7)))
+            sub = tx["real_tag"] if CLINIC_NAME else tx["address"]
+            paste(c, text_img(sub, 34, WHITE, "SemiBold", 2), W / 2, 335 + dy, a)
+            n = len(mx["caps"])
+            ln = seg / n
+            for k, (words, hl) in enumerate(mx["caps"]):
+                st = TB + 0.3 + k * ln
+                if st - 0.1 <= t < TB + (k + 1) * ln + 0.05:
+                    kinetic(c, [words], t, st, 1440, 88, WHITE, YELLOW, hl, step=0.11, max_w=W - 140,
+                            t_out=TB + (k + 1) * ln - 0.3, stroke=4)
+            # полоса прогресса «процедура идёт»
+            bar_w = int((W - 200) * prog(t, TB, seg))
+            paste(c, round_box(W - 200, 10, 5, (255, 255, 255, 90), shadow=False), W / 2, 1700, a)
+            if bar_w > 10:
+                paste(c, round_box(bar_w, 10, 5, YELLOW + (255,), shadow=False), 100, 1695, a, center=False)
+            disclaimer(c, tx, col=(255, 255, 255, 220))
+        elif t < TD:                                     # 4) как проходит: 3 шага
+            c = Image.new("RGBA", (W, H))
+            draw_bg(c, t, 1.0)
+            kinetic(c, mx["steps_title"], t, TC + 0.15, 330, 96, NAVY, VIOLET_D, set(mx["steps_title"][0][-1:]),
+                    t_out=TD - 0.3)
+            for k, txt in enumerate(mx["steps"]):
+                p = ease_out(prog(t, TC + 0.5 + k * 0.45, 0.5))
+                al = p * (1 - ease_in_out(prog(t, TD - 0.3, 0.3)))
+                if al <= 0:
+                    continue
+                y = 640 + k * 330
+                x = W / 2 + (1 - p) * 600
+                paste(c, round_box(960, 280, 50, (255, 255, 255, 255)), x, y, al)
+                paste(c, step_icon(k, t), x - 480 + 140, y, al, scale=0.8 + 0.2 * ease_back(p))
+                nb = round_box(64, 64, 32, CORAL + (255,), shadow=False)
+                paste(c, nb, x - 480 + 70, y - 90, al)
+                paste(c, text_img(str(k + 1), 36, WHITE, "ExtraBold"), x - 480 + 70, y - 94, al)
+                lines = wrap(txt, 46, 600, "Bold")
+                ty = y - len(lines) * 30 - 4
+                for j, l2 in enumerate(lines):
+                    paste(c, text_img(l2, 46, NAVY, "Bold"), x - 480 + 260, ty + j * 60, al, center=False)
+            disclaimer(c, tx)
+        else:                                            # 5) призыв
+            c = Image.new("RGBA", (W, H))
+            draw_bg(c, t, 1.0)
+            floating_stars(c, t, ease_out(prog(t, TD, 0.6)))
+            kinetic(c, mx["cta"], t, TD + 0.15, 320, 98, NAVY, VIOLET_D, mx["cta_hl"], marker=YELLOW + (170,))
+            a, dy = in_out(t, TD + 0.4, 99)
+            paste(c, CLOUD, W / 2, 1010 + dy, a, scale=0.55)
+            paste(c, tooth_char(0, 1, 1, t), W / 2, 870 + dy, a, scale=0.42 * (1 + 0.02 * math.sin(t * 2.4)))
+            zzz(c, W / 2 + 150, 800 + dy, t, a)
+            cta_block(c, t, tx, 1210, TD + 0.7)
+            disclaimer(c, tx)
+        for tc in (TA, TB, TC, TD):
+            iris(c, t, tc, VIOLET if tc != TC else YELLOW)
+        proc.stdin.write(c.convert("RGB").tobytes())
+        if i % 90 == 0:
+            print(f"[mix {lang}] кадр {i}/{total}")
+    reader.close()
+    proc.stdin.close()
+    proc.wait()
+    os.remove(audio)
+    print("Готово:", out, f"({dur:.1f} c)")
+
+
 def render_video(lang, frame_fn=None, name="sevoran"):
     frame_fn = frame_fn or render_frame
     out = os.path.join(OUT_DIR, f"{name}_{lang}.mp4")
@@ -1091,6 +1364,9 @@ if __name__ == "__main__":
             fn(ts, lang).save(os.path.join(OUT_DIR, f"preview_{lang}_{ts:.1f}.png"))
     elif args and args[0] == "maket":
         render_makets()
+    elif args and args[0] == "mix":
+        for lang in (args[1:] or list(TEXTS)):
+            render_mix(lang)
     elif args and args[0] == "clinic":
         for lang in (args[1:] or list(TEXTS)):
             render_clinic(lang)
