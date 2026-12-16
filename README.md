@@ -61,6 +61,7 @@ python3 make_sevoran.py preview kz 1.5 5 9 13
 | `out/sevoran_calm_post_*.png`, `out/sevoran_calm_story_*.png` | макеты поста 4:5 и сторис с этим фото (`make_variants.py calm_maket`) |
 | `out/sevoran_warm_kz.mp4`, `_ru` | тёплая версия в цветах фото (крем, карамель, какао): фото в арке → «Севоран — лёгкий сон» → видео клиники в рамке (тёплая цветокоррекция) → CTA; новая акустическая музыка, 20,7 сек (`make_variants.py warm`) |
 | `out/sevoran_smile_kz.mp4`, `_ru` | «страх → улыбка»: стикеры, вспышки, конфетти, цвета фото (голубой, жёлтый, белый), маримба-поп, 21,5 сек (`make_variants.py smile`) |
+| `out/sevoran_{smile,warm}_{story,post}_{kz,ru}.png` | макеты сторис 9:16 и поста 4:5 в стилях smile и warm (`make_variants.py makets2`) |
 | `out/sevoran_hook{A,B,C,D}_kz.mp4` | ролик mix с 4 разными крючками для A/B-теста |
 | `out/sevoran_mix_4x5_*.mp4`, `out/sevoran_mix_1x1_*.mp4` | ролик mix для ленты 4:5 и 1:1 |
 

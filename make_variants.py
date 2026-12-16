@@ -793,7 +793,7 @@ def underline(c, cx, cy, width, p, col=CARAMEL, thick=9):
     if p <= 0:
         return
     pts = [(cx - width / 2 + width * u, cy + 7 * math.sin(u * math.pi * 2.2)) for u in np.linspace(0, ease_in_out(p), 40)]
-    lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    lay = Image.new("RGBA", c.size, (0, 0, 0, 0))
     if len(pts) > 1:
         ImageDraw.Draw(lay).line(pts, fill=col + (255,), width=thick, joint="curve")
     c.alpha_composite(lay)
@@ -1162,6 +1162,124 @@ def render_smile(lang):
     reader.close()
 
 
+# ======================= МАКЕТЫ: smile и warm =======================
+def contacts_block(c, tx, y, cols, sizes=(48, 34, 40), cx=W / 2, center=True):
+    for line, sz, wt, col in ((S.CLINIC_NAME, sizes[0], "ExtraBold", cols[0]), (tx["address"], sizes[1], "SemiBold", cols[1]),
+                              (S.CLINIC_PHONE, sizes[2], "Bold", cols[0])):
+        if line:
+            paste(c, text_img(line, sz, col, wt), cx, y, center=center)
+            y += sz + 16
+    return y
+
+
+def button(c, text, cx, cy, w, h, col, size):
+    paste(c, round_box(w, h, h // 2, col + (255,)), cx, cy)
+    paste(c, text_img(text, fit(text, size, "ExtraBold", w - 80), WHITE, "ExtraBold"), cx, cy - 5)
+
+
+def smile_story(lang):
+    tx, sm = TEXTS[lang], SMILE[lang]
+    I = smile_imgs()
+    c = cover(I["joy"], W, H, zoom=1.0, focus=(SMILE_FOCUS[0], 0.5))
+    c.alpha_composite(S.fade_overlay(W, H, (255, 255, 255), 330, 720, 235, 0))
+    kinetic(c, sm["hook"], 99, 0, 210, 112, BLUE_D, BLUE, sm["hook_hl"], marker=SUN + (170,))
+    badge_round(c, sm["badge"], 905, 1380, 110, 0.6, 1.0)
+    cols = [(BLUE, WHITE), (SUN, BLUE_D), (CANDY, WHITE)]
+    for k, (chip, (x, y, ang)) in enumerate(zip(sm["chips"], [(400, 470, -4), (680, 585, 3), (420, 700, -3)])):
+        sz = 42
+        hw = font(sz, "ExtraBold").getlength(chip) / 2 + sz + 20
+        sticker(c, chip, min(max(x, 40 + hw), W - 40 - hw), y, sz, cols[k][0], cols[k][1], 1.0, angle=ang)
+    panel = Image.new("RGBA", (W, 420), (0, 0, 0, 0))
+    ImageDraw.Draw(panel).rounded_rectangle((0, 0, W - 1, 480), 60, fill=(255, 255, 255, 245))
+    c.alpha_composite(panel, (0, H - 400))
+    button(c, tx["button"], W / 2, H - 290, 680, 124, BLUE, 56)
+    contacts_block(c, tx, H - 175, (BLUE_D, NAVY), sizes=(46, 32, 38))
+    disclaimer(c, tx, y=H - 40, size=24)
+    return c.convert("RGB")
+
+
+def smile_post(lang):
+    tx, sm = TEXTS[lang], SMILE[lang]
+    I = smile_imgs()
+    PW, PH = 1080, 1350
+    c = Image.new("RGBA", (PW, PH), (255, 255, 255, 255))
+    c.alpha_composite(cover(I["joy"], PW, 1030, zoom=1.0, focus=(SMILE_FOCUS[0], 0.5)))
+    c.alpha_composite(S.fade_overlay(PW, PH, (255, 255, 255), 170, 400, 235, 0))
+    kinetic(c, sm["hook"], 99, 0, 105, 88, BLUE_D, BLUE, sm["hook_hl"], marker=SUN + (170,))
+    badge_round(c, sm["badge"], 940, 870, 95, 0.6, 1.0)
+    panel = Image.new("RGBA", (PW, 400), (0, 0, 0, 0))
+    ImageDraw.Draw(panel).rounded_rectangle((0, 0, PW - 1, 460), 56, fill=(255, 255, 255, 255))
+    c.alpha_composite(panel, (0, 970))
+    cols = [BLUE, SUN, CANDY]
+    y = 1020
+    for k, chip in enumerate(sm["chips"]):
+        paste(c, S.check_icon(46, cols[k] if k != 1 else (240, 180, 40)), 92, y + 26)
+        for ln in wrap(chip, 32, 400, "Bold"):
+            paste(c, text_img(ln, 32, NAVY, "Bold"), 130, y + 8, center=False)
+            y += 42
+        y += 22
+    button(c, tx["button"], 790, 1060, 440, 104, BLUE, 44)
+    contacts_block(c, tx, 1145, (BLUE_D, NAVY), sizes=(38, 27, 32), cx=790)
+    disclaimer(c, tx, y=PH - 24, size=22)
+    return c.convert("RGB")
+
+
+def warm_story(lang):
+    tx, wm = TEXTS[lang], WARM[lang]
+    calm_img()
+    c = warm_bg(1.0)
+    reveal(c, wm["label"], 32, TERRA, W / 2, 140, 1, "SemiBold")
+    s1, s2 = fit(wm["hook"][0], 100), fit(wm["hook"][1], 84)
+    reveal(c, wm["hook"][0], s1, COCOA, W / 2, 250, 1)
+    reveal(c, wm["hook"][1], s2, TERRA, W / 2, 360, 1)
+    underline(c, W / 2, 418, font(s2, "Bold").getlength(wm["hook"][1]) * 0.9, 1)
+    framed(c, _calm["img"], W / 2, 960, 720, 900, 1.1, CALM_FOCUS)
+    sev = " ".join(wm["sev"])
+    paste(c, text_img(sev, fit(sev, 42, "SemiBold", W - 140), COCOA, "SemiBold"), W / 2, 1490)
+    button(c, tx["button"], W / 2, 1620, 680, 130, TERRA, 56)
+    contacts_block(c, tx, 1745, (TERRA, COCOA), sizes=(44, 32, 38))
+    disclaimer(c, tx, y=H - 30, size=24, col=COCOA + (170,))
+    return c.convert("RGB")
+
+
+def warm_post(lang):
+    tx, wm = TEXTS[lang], WARM[lang]
+    calm_img()
+    PW, PH = 1080, 1350
+    c = warm_bg(1.0).crop((0, 0, PW, PH))
+    framed(c, _calm["img"], 790, 640, 440, 800, 1.15, CALM_FOCUS)
+    x0, y = 70, 110
+    paste(c, text_img(wm["label"], 28, TERRA, "SemiBold"), x0, y, center=False)
+    y += 70
+    paste(c, text_img(wm["hook"][0], 78, COCOA, "Bold"), x0, y, center=False)
+    y += 100
+    for ln in wrap(wm["hook"][1], 62, 480, "Bold"):
+        paste(c, text_img(ln, 62, TERRA, "Bold"), x0, y, center=False)
+        y += 78
+    underline(c, x0 + 180, y + 10, 360, 1)
+    y += 70
+    for ln in wm["sev"]:
+        paste(c, text_img(ln, 40, COCOA, "SemiBold"), x0, y, center=False)
+        y += 54
+    y += 10
+    for ln in wrap(wm["sev_sub"], 28, 470, "Medium"):
+        paste(c, text_img(ln, 28, COCOA + (200,), "Medium"), x0, y, center=False)
+        y += 38
+    button(c, tx["button"], x0 + 220, 1115, 440, 110, TERRA, 46)
+    contacts_block(c, tx, 1200, (TERRA, COCOA), sizes=(38, 28, 32), cx=x0, center=False)
+    disclaimer(c, tx, y=PH - 22, size=22, col=COCOA + (170,))
+    return c.convert("RGB")
+
+
+def render_new_makets():
+    for lang in TEXTS:
+        smile_story(lang).save(os.path.join(OUT_DIR, f"sevoran_smile_story_{lang}.png"))
+        smile_post(lang).save(os.path.join(OUT_DIR, f"sevoran_smile_post_{lang}.png"))
+        warm_story(lang).save(os.path.join(OUT_DIR, f"sevoran_warm_story_{lang}.png"))
+        warm_post(lang).save(os.path.join(OUT_DIR, f"sevoran_warm_post_{lang}.png"))
+    print("Макеты: out/sevoran_{smile,warm}_{story,post}_*.png")
+
+
 # ============================ КРЮЧКИ A/B ============================
 HOOKS_KZ = {
     "A": ([["Бала", "жыламайды,"], ["сіз", "уайымдамайсыз"]], {"жыламайды,"}),
@@ -1226,6 +1344,8 @@ if __name__ == "__main__":
     if what in ("smile", "all"):
         for lg in langs:
             render_smile(lg)
+    if what in ("makets2", "all"):
+        render_new_makets()
     if what in ("hooks", "all"):
         render_hooks()
     if what.startswith("preview_"):      # preview_short kz 1 3 6
