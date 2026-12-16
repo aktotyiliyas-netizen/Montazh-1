@@ -47,6 +47,7 @@ TEXTS = {
         "disclaimer": "Қарсы көрсетілімдері бар. Маман кеңесі қажет.",
         "post_title": ["Балалар тісін", "ұйқыда емдеу"],
         "post_badge": "СЕВОРАН ГАЗЫ",
+        "photo_hook": "Тіс емдеуден қорқа ма?",
         "address": "Шымкент, Қожанов көшесі, 2/5",
     },
     "ru": {
@@ -68,9 +69,12 @@ TEXTS = {
         "disclaimer": "Есть противопоказания. Необходима консультация специалиста.",
         "post_title": ["Лечение зубов", "детям во сне"],
         "post_badge": "СЕВОРАН ГАЗ",
+        "photo_hook": "Боится лечить зубы?",
         "address": "г. Шымкент, ул. Кожанова, 2/5",
     },
 }
+HOOK_PHOTO = "assets/hook_photo.jpg"   # фото для крючка (0–3 с) и фото-макетов; пусто = без фото
+PHOTO_FOCUS = (0.58, 0.40)              # где на фото лицо (доля ширины, высоты)
 MUSIC = True
 # ===================================================================
 
@@ -418,6 +422,54 @@ def moon(canvas, x, y, a=1.0, r=90):
     paste(canvas, _moon[r], x, y, a)
 
 
+# ------------------------------ photo ------------------------------
+_photo = {}
+
+
+def photo():
+    if "img" not in _photo:
+        path = os.path.join(ROOT, HOOK_PHOTO) if HOOK_PHOTO else ""
+        _photo["img"] = Image.open(path).convert("RGB") if path and os.path.exists(path) else None
+    return _photo["img"]
+
+
+def cover(img, w, h, zoom=1.0, focus=None):
+    """Заполнить w×h с обрезкой вокруг точки focus (по умолчанию — лицо)."""
+    fx, fy = focus or PHOTO_FOCUS
+    sc = max(w / img.width, h / img.height) * zoom
+    nw, nh = img.width * sc, img.height * sc
+    left = clamp(fx * nw - w / 2, 0, nw - w)
+    top = clamp(fy * nh - h / 2, 0, nh - h)
+    box = (left / sc, top / sc, (left + w) / sc, (top + h) / sc)
+    return img.resize((w, h), Image.LANCZOS, box=box).convert("RGBA")
+
+
+def fade_overlay(w, h, col, y0, y1, a0, a1):
+    """Вертикальный градиент цвета col: альфа a0 на y0 → a1 на y1."""
+    g = np.clip((np.arange(h) - y0) / max(1, y1 - y0), 0, 1)
+    alpha = (a0 + (a1 - a0) * g)[:, None].repeat(w, axis=1)
+    img = Image.new("RGBA", (w, h), col + (0,))
+    img.putalpha(Image.fromarray(alpha.astype(np.uint8)))
+    return img
+
+
+_hook_ov = {}
+
+
+def draw_hook_photo(canvas, t):
+    """0–3 с: реальное фото с медленным наездом, сверху светлая плашка под текст."""
+    a = 1 - ease_in_out(prog(t, 2.75, 0.45))
+    if a <= 0 or photo() is None:
+        return
+    layer = cover(photo(), W, H, zoom=1.14 + 0.08 * ease_in_out(prog(t, 0, 3.2)), focus=(PHOTO_FOCUS[0], 0.2))
+    if "ov" not in _hook_ov:
+        ov = fade_overlay(W, H, DAY_BOT, 380, 820, 245, 0)
+        ov.alpha_composite(fade_overlay(W, H, DAY_BOT, 1660, 1920, 0, 220))
+        _hook_ov["ov"] = ov
+    layer.alpha_composite(_hook_ov["ov"])
+    paste(canvas, layer, 0, 0, a, center=False)
+
+
 # ------------------------------ scenes -----------------------------
 T2, T3, T4 = 3.0, 7.0, 11.0
 HERO_Y = 1120
@@ -432,7 +484,7 @@ def title_lines(canvas, lines, t, t_in, t_out, y0, size, accent=VIOLET_D, step=0
 
 
 def scene_hero(canvas, t):
-    a, dy = in_out(t, 0.25, T3 - 0.35, 0.5, 0.35)
+    a, dy = in_out(t, 3.1 if photo() is not None else 0.25, T3 - 0.35, 0.5, 0.35)
     if a <= 0:
         return
     fear = 1 - ease_in_out(prog(t, 3.2, 0.6))
@@ -449,7 +501,7 @@ def scene_hero(canvas, t):
         zzz(canvas, W / 2 + 230, HERO_Y - 170 + dy, t, a * prog(t, 4.3, 0.4))
     moon(canvas, 170, 820 + dy, a * night)
     # «молнии тревоги»
-    if t < T2 + 0.2:
+    if t < T2 + 0.2 and photo() is None:
         aa = a * (1 - prog(t, T2 - 0.2, 0.3))
         for (x, y, ang) in [(190, 880, 20), (890, 920, -20), (160, 1300, -10)]:
             im = text_img("!", 120, CORAL, "Black")
@@ -458,9 +510,10 @@ def scene_hero(canvas, t):
 
 
 def scene1(canvas, t, tx):
-    title_lines(canvas, tx["hook"], t, 0.1, T2 - 0.3, 330, 96, accent=CORAL)
+    y0 = 270 if photo() is not None else 330
+    title_lines(canvas, tx["hook"], t, 0.1, T2 - 0.3, y0, 96, accent=CORAL)
     a, dy = in_out(t, 0.7, T2 - 0.3)
-    paste(canvas, text_img(tx["hook_sub"], 44, NAVY, "Medium"), W / 2, 580 + dy, a)
+    paste(canvas, text_img(tx["hook_sub"], 44, NAVY, "Medium"), W / 2, y0 + 245 + dy, a)
 
 
 def scene2(canvas, t, tx):
@@ -548,16 +601,17 @@ def scene4(canvas, t, tx):
     cta_block(canvas, t, tx, 1200, T4 + 0.5)
 
 
-def disclaimer(canvas, tx, a=1.0, y=H - 70, size=30, cx=W / 2):
+def disclaimer(canvas, tx, a=1.0, y=H - 70, size=30, cx=W / 2, col=NAVY + (170,)):
     lines = wrap(tx["disclaimer"], size, W - 120, "Medium")
     for i, ln in enumerate(lines[::-1]):
-        paste(canvas, text_img(ln, size, NAVY + (170,), "Medium"), cx, y - i * size * 1.33, a)
+        paste(canvas, text_img(ln, size, col, "Medium"), cx, y - i * size * 1.33, a)
 
 
 def render_frame(t, lang):
     tx = TEXTS[lang]
     c = Image.new("RGBA", (W, H))
     draw_bg(c, t, ease_in_out(prog(t, 3.0, 1.0)))
+    draw_hook_photo(c, t)
     if t < T2:
         scene1(c, t, tx)
     if T2 - 0.1 <= t < T3:
@@ -725,10 +779,81 @@ def render_video(lang):
     print("Готово:", out)
 
 
+def contacts(c, tx, x, y, center=True, k=1.0):
+    for line, sz, wt, col in ((CLINIC_NAME, 40, "ExtraBold", VIOLET_D), (tx["address"], 30, "Medium", NAVY),
+                              (CLINIC_PHONE, 34, "Bold", VIOLET_D)):
+        if line:
+            sz = int(sz * k)
+            paste(c, text_img(line, sz, col, wt), x, y, center=center)
+            y += sz + (12 if center else 8)
+    return y
+
+
+def badge_at(c, text, x, y, size=34, center=True):
+    bw = int(font(size, "ExtraBold").getlength(text)) + 2 * size
+    bh = int(size * 2)
+    cx = x if center else x + bw / 2
+    paste(c, round_box(bw, bh, bh // 2, YELLOW + (255,), shadow=False), cx, y)
+    paste(c, text_img(text, size, NAVY, "ExtraBold"), cx, y - 4)
+
+
+def maket_photo_post(lang):
+    """Пост 4:5 с фото: фото на весь кадр, снизу карточка с оффером."""
+    PW, PH = 1080, 1350
+    tx = TEXTS[lang]
+    c = cover(photo(), PW, PH, focus=(PHOTO_FOCUS[0], 0.33))
+    c.alpha_composite(fade_overlay(PW, PH, (40, 28, 90), 700, PH, 0, 150))
+    badge_at(c, tx["post_badge"], 50, 80, 32, center=False)
+    # карточка
+    x0, y0, cw, chh = 40, 790, 1000, 500
+    c.alpha_composite(round_box(cw, chh, 48, (255, 255, 255, 244)), (x0 - 40, y0 - 40))
+    hook = tx["photo_hook"]
+    paste(c, text_img(hook, fit_size(hook, 50, cw - 100), CORAL, "ExtraBold"), x0 + 50, y0 + 36, center=False)
+    sz = min(fit_size(l, 76, cw - 100) for l in tx["headline"])
+    for i, line in enumerate(tx["headline"]):
+        paste(c, text_img(line, sz, VIOLET_D if i else NAVY, "ExtraBold"), x0 + 50, y0 + 104 + i * 90,
+              center=False)
+    # кнопка + контакты
+    paste(c, round_box(400, 104, 52, VIOLET + (255,), shadow=False), x0 + 50 + 200, y0 + 380)
+    paste(c, text_img(tx["button"], fit_size(tx["button"], 42, 340), WHITE, "ExtraBold"), x0 + 250, y0 + 376)
+    contacts(c, tx, x0 + 490, y0 + 330, center=False, k=0.95)
+    disclaimer(c, tx, y=PH - 22, size=22, cx=PW / 2, col=(255, 255, 255, 230))
+    return c.convert("RGB")
+
+
+def maket_photo_story(lang):
+    """Сторис 9:16 с фото сверху и оффером снизу."""
+    tx = TEXTS[lang]
+    c = Image.new("RGBA", (W, H))
+    draw_bg(c, 1.2, 1.0)
+    ph = cover(photo(), W, 1220, focus=(PHOTO_FOCUS[0], 0.36))
+    mask = fade_overlay(W, 1220, (0, 0, 0), 900, 1220, 255, 0).getchannel("A")
+    ph.putalpha(mask)
+    c.alpha_composite(ph)
+    badge_at(c, tx["post_badge"], W / 2, 250, 36)
+    hook = tx["photo_hook"]
+    hs = fit_size(hook, 64, W - 160)
+    paste(c, round_box(int(font(hs, "ExtraBold").getlength(hook)) + 90, hs + 56, (hs + 56) // 2,
+                       CORAL + (255,)), W / 2, 1080)
+    paste(c, text_img(hook, hs, WHITE, "ExtraBold"), W / 2, 1074)
+    sz = min(fit_size(l, 96, W - 100) for l in tx["headline"])
+    for i, line in enumerate(tx["headline"]):
+        paste(c, text_img(line, sz, VIOLET_D if i else NAVY, "ExtraBold"), W / 2, 1220 + i * 112)
+    sub = tx["headline_sub"]
+    paste(c, text_img(sub, fit_size(sub, 40, W - 140, "Medium"), NAVY, "Medium"), W / 2, 1420)
+    cta_block(c, 99, tx, 1560, 0, show_arrow=False, show_note=False)
+    contacts(c, tx, W / 2, 1700)
+    disclaimer(c, tx, y=H - 28, size=24)
+    return c.convert("RGB")
+
+
 def render_makets():
     for lang in TEXTS:
         maket_story(lang).save(os.path.join(OUT_DIR, f"sevoran_story_{lang}.png"))
         maket_post(lang).save(os.path.join(OUT_DIR, f"sevoran_post_{lang}.png"))
+        if photo() is not None:
+            maket_photo_story(lang).save(os.path.join(OUT_DIR, f"sevoran_photo_story_{lang}.png"))
+            maket_photo_post(lang).save(os.path.join(OUT_DIR, f"sevoran_photo_post_{lang}.png"))
     print("Макеты готовы: out/sevoran_story_*.png, out/sevoran_post_*.png")
 
 
