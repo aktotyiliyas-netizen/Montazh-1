@@ -24,7 +24,8 @@ W, H, FPS = 1080, 1920, 30
 # ============================ НАСТРОЙКИ ============================
 OLD_PRICE = "80 000 ₸"
 NEW_PRICE = "49 990 ₸"
-TOP_BADGE = "ЦИРКОНИЙ КОРОНКА"
+TOP_BADGE = "Цирконий коронка"
+WEIGHT = "Bold"        # один стиль шрифта для всех надписей (как в верхней плашке)
 
 # Субтитры: фраза = список (слово, начало, конец) в секундах.
 SUBS = [
@@ -95,7 +96,8 @@ def prog(t, a, d):
 _fonts = {}
 
 
-def font(size, weight="ExtraBold"):
+def font(size, weight=None):
+    weight = weight or WEIGHT
     k = (size, weight)
     if k not in _fonts:
         f = ImageFont.truetype(FONT, size)
@@ -107,7 +109,7 @@ def font(size, weight="ExtraBold"):
 _cache = {}
 
 
-def label(text, size, fill, stroke=0, stroke_fill=(0, 0, 0), weight="ExtraBold", shadow=True):
+def label(text, size, fill, stroke=0, stroke_fill=(0, 0, 0), weight=None, shadow=True):
     """Текст с обводкой и мягкой тенью → RGBA (кэшируется)."""
     k = (text, size, fill, stroke, stroke_fill, weight, shadow)
     if k in _cache:
@@ -281,7 +283,7 @@ def before_after(c, t):
     # подписи ДО / ПОСЛЕ
     a_do = ease_back(prog(t, 0.1, 0.35)) * (1 - prog(t, WIPE[0] + 0.1, 0.25))
     a_po = ease_back(prog(t, WIPE[0] + WIPE[1] - 0.15, 0.4))
-    for txt, a, col in (("ДО", a_do, RED), ("ПОСЛЕ", a_po, TEAL)):
+    for txt, a, col in (("До", a_do, RED), ("После", a_po, TEAL)):
         if a > 0.01:
             lb = label(txt, 50, WHITE, shadow=False)
             paste(c, pill(lb.width + 6, 84, col + (255,)), left + 40 + lb.width / 2, top + 75, 1, a)
@@ -404,7 +406,7 @@ def broll(t):
     # подпись над коронкой
     q = ease_back(prog(t, land + 0.25, 0.4))
     if q > 0:
-        txt = label("ЦИРКОНИЙ", 50, WHITE, shadow=False)
+        txt = label("Цирконий", 50, WHITE, shadow=False)
         paste(c, pill(txt.width + 10, 92, BLUE + (255,)), W / 2, 470, 1, q)
         paste(c, txt, W / 2, 470, 1, q)
         tri = Image.new("RGBA", (60, 40), (0, 0, 0, 0))
@@ -444,9 +446,9 @@ def hook_graphics(c, t):
     pn = prog(t, 2.82, 0.42)
     if pn > 0:
         s = ease_back(pn, 3.0)
-        lab = label("НЕБӘРІ", 66, WHITE, 5, (0, 0, 0))
+        lab = label("Небәрі", 66, WHITE, 5, (0, 0, 0))
         paste(c, lab, W / 2, 1215, out, s)
-        price = label(NEW_PRICE, 210, BLUE, 12, WHITE, weight="Black")
+        price = label(NEW_PRICE, 210, BLUE, 12, WHITE)
         fit = min(1.0, (W - 20) / price.width)        # длинная цена — уменьшаем под ширину кадра
         pulse = 1 + 0.03 * math.sin((t - 3.3) * 10) * prog(t, 3.3, 0.2)
         paste(c, price, W / 2, 1365, out, s * pulse * fit, rot=-3 * (1 - ease_out(pn)))
@@ -481,7 +483,7 @@ def corner_tag(c, t):
     p = ease_back(prog(t, HOOK_END + 0.4, 0.5))
     if p <= 0:
         return
-    txt = label(f"{TOP_BADGE.capitalize()} • {NEW_PRICE}", 44, WHITE, weight="Bold", shadow=False)
+    txt = label(f"{TOP_BADGE} • {NEW_PRICE}", 44, WHITE, shadow=False)
     bg = pill(txt.width + 10, 86, BLUE + (245,))
     paste(c, bg, W / 2, 285, 1, p)
     paste(c, txt, W / 2, 285, 1, p)
@@ -506,7 +508,7 @@ def subtitles(c, t):
             spoken = t >= ws
             # белые слова с чёрной обводкой, текущее слово — жёлтое
             col, stroke_col = (YELLOW, (0, 0, 0)) if active else (WHITE, (0, 0, 0))
-            im = label(w.upper(), size, col, 7, stroke_col)
+            im = label(w, size, col, 7, stroke_col)
             pop = 1 + 0.14 * (1 - ease_out(prog(t, ws, 0.18))) if spoken and active else 1
             imgs.append((im, pop))
         gap = -2   # компенсация паддинга вокруг слов
