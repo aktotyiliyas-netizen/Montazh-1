@@ -1,0 +1,733 @@
+#!/usr/bin/env python3
+"""«Севоран газы — балалар тісін ұйқыда емдеу»: видео и макеты для таргета.
+
+Что получается (папка out/):
+  sevoran_kz.mp4 / sevoran_ru.mp4          — 1080x1920 (9:16), 15 сек, 30 fps, H.264 + AAC
+  sevoran_story_kz.png / _ru.png           — макет сторис 1080x1920
+  sevoran_post_kz.png / _ru.png            — макет поста в ленту 1080x1350 (4:5)
+
+Запуск:
+  python3 make_sevoran.py                  — всё (видео + макеты, оба языка)
+  python3 make_sevoran.py maket            — только макеты
+  python3 make_sevoran.py preview kz 1.5 5 9 13   — кадры видео в PNG
+
+Тексты, цена и контакты — в блоке НАСТРОЙКИ.
+"""
+import math
+import os
+import subprocess
+import sys
+import wave
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+# ============================ НАСТРОЙКИ ============================
+CLINIC_NAME = ""        # например "Smile Kids" — пусто = не показывать
+CLINIC_PHONE = ""       # например "+7 700 000 00 00" — пусто = не показывать
+PRICE = ""              # например "45 000 ₸" — пусто = не показывать
+
+TEXTS = {
+    "kz": {
+        "hook": ["Балаңыз тіс", "емдеуден қорқа ма?"],
+        "hook_sub": "Жылау, ұстап отыру, стресс…",
+        "headline": ["Севоран газымен", "ұйқыда емдейміз"],
+        "headline_sub": "Бала тәтті ұйықтайды — қорқыныш жоқ",
+        "benefits_title": "Неге Севоран?",
+        "benefits": [
+            "Маска арқылы жеңіл ұйықтайды — инесіз",
+            "Бір келуде барлық тісті емдейміз",
+            "Анестезиолог үнемі бақылауда",
+            "Тез оянады, сол күні үйге қайтады",
+        ],
+        "cta": ["Кеңеске", "жазылыңыз"],
+        "button": "ЖАЗЫЛУ",
+        "price_label": "бастап",
+        "note": "Директке жазыңыз немесе қоңырау шалыңыз",
+        "disclaimer": "Қарсы көрсетілімдері бар. Маман кеңесі қажет.",
+        "post_title": ["Балалар тісін", "ұйқыда емдеу"],
+        "post_badge": "СЕВОРАН ГАЗЫ",
+    },
+    "ru": {
+        "hook": ["Ребёнок боится", "лечить зубы?"],
+        "hook_sub": "Слёзы, уговоры, стресс…",
+        "headline": ["Лечим во сне", "под Севораном"],
+        "headline_sub": "Малыш спокойно спит — никакого страха",
+        "benefits_title": "Почему Севоран?",
+        "benefits": [
+            "Засыпает через маску — без уколов",
+            "Все зубы за один визит",
+            "Под постоянным контролем анестезиолога",
+            "Быстро просыпается, домой в тот же день",
+        ],
+        "cta": ["Запишитесь", "на консультацию"],
+        "button": "ЗАПИСАТЬСЯ",
+        "price_label": "от",
+        "note": "Пишите в директ или звоните",
+        "disclaimer": "Есть противопоказания. Необходима консультация специалиста.",
+        "post_title": ["Лечение зубов", "детям во сне"],
+        "post_badge": "СЕВОРАН ГАЗ",
+    },
+}
+MUSIC = True
+# ===================================================================
+
+W, H, FPS, DUR = 1080, 1920, 30, 15.0
+ROOT = os.path.dirname(os.path.abspath(__file__))
+FONT = os.path.join(ROOT, "fonts", "Geologica.ttf")
+OUT_DIR = os.path.join(ROOT, "out")
+
+NAVY = (36, 33, 84)          # тёмно-фиолетовый для текста
+VIOLET = (124, 92, 236)
+VIOLET_D = (96, 66, 210)
+SKY = (118, 196, 255)
+YELLOW = (255, 204, 77)
+PINK = (255, 133, 161)
+CORAL = (255, 107, 107)
+WHITE = (255, 255, 255)
+DAY_TOP, DAY_BOT = (255, 236, 236), (255, 250, 244)      # тревожная сцена
+NIGHT_TOP, NIGHT_BOT = (214, 206, 255), (236, 246, 255)  # «сон»
+
+
+# ----------------------------- helpers -----------------------------
+def clamp(x, a=0.0, b=1.0):
+    return max(a, min(b, x))
+
+
+def ease_out(t):
+    t = clamp(t)
+    return 1 - (1 - t) ** 3
+
+
+def ease_in_out(t):
+    t = clamp(t)
+    return 4 * t ** 3 if t < 0.5 else 1 - (-2 * t + 2) ** 3 / 2
+
+
+def ease_back(t):
+    t = clamp(t)
+    c1, c3 = 1.70158, 2.70158
+    return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2
+
+
+def prog(t, start, dur):
+    return clamp((t - start) / dur)
+
+
+def lerp_col(a, b, k):
+    return tuple(int(x + (y - x) * k) for x, y in zip(a, b))
+
+
+_fonts = {}
+
+
+def font(size, weight="Bold"):
+    key = (size, weight)
+    if key not in _fonts:
+        f = ImageFont.truetype(FONT, size)
+        f.set_variation_by_name(weight)
+        _fonts[key] = f
+    return _fonts[key]
+
+
+_text_cache = {}
+
+
+def text_img(text, size, color, weight="Bold"):
+    key = (text, size, color, weight)
+    if key not in _text_cache:
+        f = font(size, weight)
+        l, _, r, _ = f.getbbox(text)
+        asc, desc = f.getmetrics()
+        img = Image.new("RGBA", (r - l + 8, asc + desc + 8), (0, 0, 0, 0))
+        ImageDraw.Draw(img).text((4 - l, 4), text, font=f, fill=color)
+        _text_cache[key] = img
+    return _text_cache[key]
+
+
+def fit_size(text, size, max_w, weight="ExtraBold"):
+    while size > 30 and font(size, weight).getlength(text) > max_w:
+        size -= 2
+    return size
+
+
+def wrap(text, size, max_w, weight="Bold"):
+    f = font(size, weight)
+    lines, cur = [], ""
+    for w in text.split():
+        cand = (cur + " " + w).strip()
+        if f.getlength(cand) <= max_w or not cur:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def paste(canvas, img, x, y, alpha=1.0, scale=1.0, center=True, angle=0.0):
+    if alpha <= 0.001 or scale <= 0.01:
+        return
+    if abs(scale - 1) > 1e-3:
+        img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))), Image.LANCZOS)
+    if abs(angle) > 0.05:
+        img = img.rotate(angle, resample=Image.BICUBIC, expand=True)
+    if alpha < 0.999:
+        img = img.copy()
+        img.putalpha(img.getchannel("A").point(lambda v: int(v * alpha)))
+    if center:
+        x, y = x - img.width // 2, y - img.height // 2
+    canvas.alpha_composite(img, (int(x), int(y)))
+
+
+_box_cache = {}
+
+
+def round_box(w, h, r, fill, shadow=True, ss=2):
+    key = (w, h, r, fill, shadow)
+    if key in _box_cache:
+        return _box_cache[key]
+    pad = 40 if shadow else 0
+    img = Image.new("RGBA", ((w + 2 * pad) * ss, (h + 2 * pad) * ss), (0, 0, 0, 0))
+    if shadow:
+        sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle(
+            (pad * ss, (pad + 14) * ss, (pad + w) * ss, (pad + h + 14) * ss), r * ss, fill=(60, 40, 140, 45))
+        img = sh.filter(ImageFilter.GaussianBlur(18 * ss))
+    ImageDraw.Draw(img).rounded_rectangle((pad * ss, pad * ss, (pad + w) * ss, (pad + h) * ss), r * ss, fill=fill)
+    out = img.resize((w + 2 * pad, h + 2 * pad), Image.LANCZOS)
+    _box_cache[key] = out
+    return out
+
+
+def in_out(t, t_in, t_out, d_in=0.45, d_out=0.3):
+    a_in = ease_out(prog(t, t_in, d_in))
+    a_out = 1 - ease_in_out(prog(t, t_out, d_out))
+    return a_in * a_out, (1 - a_in) * 60 - (1 - a_out) * 60
+
+
+def star(d, cx, cy, r, fill):
+    pts = []
+    for i in range(10):
+        a = -math.pi / 2 + i * math.pi / 5
+        rr = r if i % 2 == 0 else r * 0.45
+        pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+    d.polygon(pts, fill=fill)
+
+
+def sparkle(d, cx, cy, r, fill):
+    d.polygon([(cx, cy - r), (cx + r * .22, cy - r * .22), (cx + r, cy), (cx + r * .22, cy + r * .22),
+               (cx, cy + r), (cx - r * .22, cy + r * .22), (cx - r, cy), (cx - r * .22, cy - r * .22)], fill=fill)
+
+
+# --------------------------- background ----------------------------
+def grad(top, bot, w=W, h=H):
+    g = np.linspace(0, 1, h)[:, None, None]
+    arr = np.array(top) * (1 - g) + np.array(bot) * g
+    return Image.fromarray(np.broadcast_to(arr, (h, w, 3)).astype(np.uint8)).convert("RGBA")
+
+
+BG_DAY, BG_NIGHT = grad(DAY_TOP, DAY_BOT), grad(NIGHT_TOP, NIGHT_BOT)
+STARS = [(120, 260, 16, 0.0), (960, 190, 20, 1.1), (840, 420, 12, 2.3), (200, 760, 12, 0.7),
+         (980, 900, 14, 1.9), (90, 1240, 16, 2.9), (1000, 1420, 12, 0.4), (160, 1700, 14, 1.4),
+         (920, 1760, 18, 2.6), (560, 150, 10, 3.3)]
+BLOBS = [(160, 360, 260, VIOLET, 0.0), (930, 760, 220, SKY, 1.7),
+         (120, 1450, 200, PINK, 3.1), (960, 1650, 250, VIOLET, 4.4)]
+
+
+def draw_bg(canvas, t, night):
+    """night: 0 = день (тревога), 1 = ночь (сон)."""
+    if night <= 0:
+        canvas.alpha_composite(BG_DAY)
+    elif night >= 1:
+        canvas.alpha_composite(BG_NIGHT)
+    else:
+        canvas.alpha_composite(Image.blend(BG_DAY, BG_NIGHT, night))
+    layer = Image.new("RGBA", (W // 4, H // 4), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    for x, y, r, c, ph in BLOBS:
+        x += 40 * math.sin(t * 0.6 + ph)
+        y += 50 * math.cos(t * 0.5 + ph)
+        c = lerp_col(CORAL, c, night) if c is not SKY else c
+        d.ellipse(((x - r) / 4, (y - r) / 4, (x + r) / 4, (y + r) / 4), fill=c + (34,))
+    canvas.alpha_composite(layer.filter(ImageFilter.GaussianBlur(14)).resize((W, H), Image.BILINEAR))
+    if night > 0:
+        sl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sl)
+        for x, y, r, ph in STARS:
+            tw = 0.55 + 0.45 * math.sin(t * 3 + ph * 2)
+            star(sd, x, y, r * (0.8 + 0.3 * tw), (255, 255, 255, int(220 * night * tw)))
+        canvas.alpha_composite(sl)
+
+
+# --------------------------- tooth hero ----------------------------
+SS = 2
+CW, CH = 760, 760   # холст персонажа
+
+
+_body = {}
+
+
+def tooth_body(cx, top, bw, bh):
+    """Силуэт зуба (коронка + 2 корня) с обводкой — считается один раз."""
+    if "img" in _body:
+        return _body["img"]
+    s = SS
+    m = Image.new("L", (CW * s, CH * s), 0)
+    d = ImageDraw.Draw(m)
+    d.rounded_rectangle(((cx - bw / 2) * s, top * s, (cx + bw / 2) * s, (top + bh) * s), 150 * s, fill=255)
+    for sx in (-1, 1):
+        rx = cx + sx * 112
+        d.rounded_rectangle(((rx - 72) * s, (top + bh - 140) * s, (rx + 72) * s, (top + bh + 165) * s),
+                            72 * s, fill=255)
+    d.rectangle(((cx - 60) * s, (top + bh - 80) * s, (cx + 60) * s, (top + bh + 40) * s), fill=255)
+    d.rectangle(((cx - 40) * s, (top + bh + 70) * s, (cx + 40) * s, (top + bh + 200) * s), fill=0)
+    d.ellipse(((cx - 40) * s, (top + bh + 30) * s, (cx + 40) * s, (top + bh + 110) * s), fill=0)
+    outline = m.filter(ImageFilter.MaxFilter(25))
+    img = Image.new("RGBA", m.size, (196, 186, 238, 0))
+    img.putalpha(outline)
+    white = Image.new("RGBA", m.size, (255, 255, 255, 0))
+    white.putalpha(m)
+    img.alpha_composite(white)
+    _body["img"] = img
+    return img
+
+
+def tooth_char(fear, sleep, cap, t):
+    """Мультяшный зуб. fear 0..1 — испуг, sleep 0..1 — спит, cap 0..1 — колпак."""
+    img = Image.new("RGBA", (CW * SS, CH * SS), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    s = SS
+    cx, top = CW / 2, 170
+    bw, bh = 420, 300                     # коронка
+
+    img.alpha_composite(tooth_body(cx, top, bw, bh))
+    # блик
+    d.rounded_rectangle(((cx - 170) * s, (top + 40) * s, (cx - 135) * s, (top + 170) * s), 18 * s,
+                        fill=(232, 236, 255, 255))
+
+    ey = top + 140
+    # щёчки
+    blush = int(90 + 80 * sleep)
+    for sx in (-1, 1):
+        d.ellipse(((cx + sx * 140 - 42) * s, (ey + 40) * s, (cx + sx * 140 + 42) * s, (ey + 80) * s),
+                  fill=(255, 150, 170, blush))
+    # глаза
+    for sx in (-1, 1):
+        ex = cx + sx * 85
+        if sleep < 0.5:
+            r = 34 + 10 * fear
+            d.ellipse(((ex - r) * s, (ey - r) * s, (ex + r) * s, (ey + r) * s), fill=NAVY + (255,))
+            pr = 12 + 2 * fear
+            d.ellipse(((ex + 6 - pr) * s, (ey - 12 - pr) * s, (ex + 6 + pr) * s, (ey - 12 + pr) * s), fill=WHITE + (255,))
+            if fear > 0.3:                # бровки домиком
+                d.line([((ex - sx * 40) * s, (ey - 70) * s), ((ex + sx * 18) * s, (ey - 88) * s)],
+                       fill=NAVY + (255,), width=10 * s, joint="curve")
+            # веко закрывается
+            if sleep > 0:
+                k = sleep / 0.5
+                d.rectangle(((ex - r - 2) * s, (ey - r - 2) * s, (ex + r + 2) * s, (ey - r + 2 * r * k) * s),
+                            fill=(255, 255, 255, 255))
+        else:                             # закрытые глаза-дуги
+            d.arc(((ex - 36) * s, (ey - 30) * s, (ex + 36) * s, (ey + 26) * s), 20, 160, fill=NAVY + (255,),
+                  width=11 * s)
+    # рот
+    my = ey + 92
+    if sleep >= 0.5:
+        d.arc(((cx - 30) * s, (my - 26) * s, (cx + 30) * s, (my + 14) * s), 20, 160, fill=NAVY + (255,), width=10 * s)
+    elif fear > 0.3:
+        # волнистый испуганный рот
+        pts = [((cx - 50 + i * 10) * s, (my + 6 * math.sin(i * 1.6 + t * 20)) * s) for i in range(11)]
+        d.line(pts, fill=NAVY + (255,), width=10 * s, joint="curve")
+    else:
+        d.arc(((cx - 40) * s, (my - 30) * s, (cx + 40) * s, (my + 20) * s), 20, 160, fill=NAVY + (255,), width=10 * s)
+    # капля пота
+    if fear > 0.3 and sleep < 0.3:
+        dx, dy = cx + 200, top + 40 + 10 * math.sin(t * 6)
+        d.polygon([((dx) * s, (dy - 40) * s), ((dx - 22) * s, (dy + 4) * s), ((dx + 22) * s, (dy + 4) * s)],
+                  fill=(120, 200, 255, 255))
+        d.ellipse(((dx - 22) * s, (dy - 16) * s, (dx + 22) * s, (dy + 26) * s), fill=(120, 200, 255, 255))
+    # ночной колпак
+    if cap > 0:
+        k = ease_back(cap)
+        cy0 = top + 30 - (1 - k) * 260
+        tipx, tipy = cx + 230, cy0 - 140 + 20 * math.sin(t * 2)
+        d.polygon([((cx - 190) * s, (cy0 + 10) * s), ((cx + 170) * s, (cy0 + 10) * s), (tipx * s, tipy * s)],
+                  fill=VIOLET + (255,))
+        for i in range(4):                # звёздочки на колпаке
+            u = (i + 0.6) / 5
+            px = (cx - 120) * (1 - u) + tipx * u + 20
+            py = (cy0 - 10) * (1 - u) + tipy * u + 10
+            star(d, px * s, py * s, 13 * s, YELLOW + (255,))
+        d.rounded_rectangle(((cx - 210) * s, (cy0 - 10) * s, (cx + 200) * s, (cy0 + 40) * s), 25 * s,
+                            fill=WHITE + (255,), outline=(196, 186, 238, 255), width=5 * s)
+        d.ellipse(((tipx - 30) * s, (tipy - 30) * s, (tipx + 30) * s, (tipy + 30) * s), fill=WHITE + (255,),
+                  outline=(196, 186, 238, 255), width=5 * s)
+    return img.resize((CW, CH), Image.LANCZOS)
+
+
+def cloud_img(w=820, h=220, col=(255, 255, 255, 255)):
+    img = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    for (x, y, r) in [(0.18, 0.62, 0.34), (0.38, 0.42, 0.42), (0.62, 0.45, 0.40), (0.82, 0.62, 0.32)]:
+        d.ellipse(((x * w - r * h) * SS, (y * h - r * h) * SS, (x * w + r * h) * SS, (y * h + r * h) * SS), fill=col)
+    d.rounded_rectangle((0.1 * w * SS, 0.5 * h * SS, 0.9 * w * SS, 0.95 * h * SS), int(0.22 * h * SS), fill=col)
+    return img.resize((w, h), Image.LANCZOS)
+
+
+CLOUD = cloud_img()
+
+
+def zzz(canvas, x, y, t, a):
+    for i in range(3):
+        ph = ((t * 0.7) + i / 3) % 1
+        size = int(46 + 30 * i)
+        al = a * math.sin(math.pi * ph)
+        paste(canvas, text_img("Z", size, VIOLET_D, "Black"), x + 60 * ph + i * 40, y - 200 * ph - i * 30, al,
+              angle=-12)
+
+
+_moon = {}
+
+
+def zzz_static(canvas, x, y, k=1.0):
+    for i, sz in enumerate((40, 56, 74)):
+        paste(canvas, text_img("Z", int(sz * k), VIOLET_D, "Black"), x + i * 46 * k, y - i * 62 * k,
+              0.55 + 0.2 * i, angle=-12)
+
+
+def moon(canvas, x, y, a=1.0, r=90):
+    if r not in _moon:
+        k = 4
+        size = r * 2 * k
+        pad = r * k
+        m = Image.new("L", (size + 2 * pad, size + 2 * pad), 0)
+        d = ImageDraw.Draw(m)
+        d.ellipse((pad, pad, pad + size, pad + size), fill=255)
+        d.ellipse((pad + size * 0.35, pad - size * 0.15, pad + size * 1.3, pad + size * 0.75), fill=0)
+        glow = m.filter(ImageFilter.GaussianBlur(r * k * 0.25)).point(lambda v: int(v * 0.55))
+        img = Image.new("RGBA", m.size, YELLOW + (0,))
+        img.putalpha(glow)
+        body = Image.new("RGBA", m.size, YELLOW + (0,))
+        body.putalpha(m)
+        img.alpha_composite(body)
+        _moon[r] = img.resize((m.width // k, m.height // k), Image.LANCZOS)
+    paste(canvas, _moon[r], x, y, a)
+
+
+# ------------------------------ scenes -----------------------------
+T2, T3, T4 = 3.0, 7.0, 11.0
+HERO_Y = 1120
+
+
+def title_lines(canvas, lines, t, t_in, t_out, y0, size, accent=VIOLET_D, step=0.12, accent_idx=1):
+    for i, line in enumerate(lines):
+        sz = fit_size(line, size, W - 120)
+        col = accent if i == accent_idx else NAVY
+        a, dy = in_out(t, t_in + i * step, t_out)
+        paste(canvas, text_img(line, sz, col, "ExtraBold"), W / 2, y0 + i * (size * 1.18) + dy, a)
+
+
+def scene_hero(canvas, t):
+    a, dy = in_out(t, 0.25, T3 - 0.35, 0.5, 0.35)
+    if a <= 0:
+        return
+    fear = 1 - ease_in_out(prog(t, 3.2, 0.6))
+    sleep = ease_in_out(prog(t, 3.6, 0.9))
+    cap = prog(t, 4.0, 0.7)
+    night = ease_in_out(prog(t, 3.0, 1.0))
+    shake = 7 * math.sin(t * 45) * fear * (1 if t < T2 else 0)
+    breathe = 1 + 0.025 * math.sin(t * 2.4) * sleep
+    # облако-подушка
+    if night > 0:
+        paste(canvas, CLOUD, W / 2, HERO_Y + 300 + dy, a * night)
+    paste(canvas, tooth_char(fear, sleep, cap, t), W / 2 + shake, HERO_Y + dy, a, scale=breathe)
+    if sleep > 0.6:
+        zzz(canvas, W / 2 + 230, HERO_Y - 170 + dy, t, a * prog(t, 4.3, 0.4))
+    moon(canvas, 170, 820 + dy, a * night)
+    # «молнии тревоги»
+    if t < T2 + 0.2:
+        aa = a * (1 - prog(t, T2 - 0.2, 0.3))
+        for (x, y, ang) in [(190, 880, 20), (890, 920, -20), (160, 1300, -10)]:
+            im = text_img("!", 120, CORAL, "Black")
+            paste(canvas, im, x, y + 8 * math.sin(t * 10 + x), aa * (0.6 + 0.4 * abs(math.sin(t * 6 + x))),
+                  angle=ang)
+
+
+def scene1(canvas, t, tx):
+    title_lines(canvas, tx["hook"], t, 0.1, T2 - 0.3, 330, 96, accent=CORAL)
+    a, dy = in_out(t, 0.7, T2 - 0.3)
+    paste(canvas, text_img(tx["hook_sub"], 44, NAVY, "Medium"), W / 2, 580 + dy, a)
+
+
+def scene2(canvas, t, tx):
+    title_lines(canvas, tx["headline"], t, T2 + 0.2, T3 - 0.35, 330, 96)
+    a, dy = in_out(t, T2 + 0.8, T3 - 0.35)
+    sz = fit_size(tx["headline_sub"], 44, W - 140, "Medium")
+    paste(canvas, text_img(tx["headline_sub"], sz, NAVY, "Medium"), W / 2, 580 + dy, a)
+
+
+def check_icon(size=96, col=VIOLET):
+    circ = round_box(size, size, size // 2, col + (255,), shadow=False).copy()
+    chk = Image.new("RGBA", (size * 2, size * 2), (0, 0, 0, 0))
+    ImageDraw.Draw(chk).line([(size * .52, size * 1.04), (size * .85, size * 1.37), (size * 1.5, size * .69)],
+                             fill=WHITE, width=int(size / 6), joint="curve")
+    circ.alpha_composite(chk.resize((size, size), Image.LANCZOS))
+    return circ
+
+
+def benefit_cards(canvas, t, tx, y, t_start, t_out, card_w=940, size=44, min_h=150, gap=34):
+    for i, b in enumerate(tx["benefits"]):
+        st = t_start + i * 0.35
+        p = ease_out(prog(t, st, 0.5))
+        al = p * (1 - ease_in_out(prog(t, t_out, 0.3)))
+        lines = wrap(b, size, card_w - 230, "SemiBold")
+        lh = size * 1.3
+        ch = int(max(min_h, 50 + len(lines) * lh))
+        cx = W / 2 + (1 - p) * 500
+        paste(canvas, round_box(card_w, ch, 40, (255, 255, 255, 255)), cx, y + ch / 2, al)
+        paste(canvas, check_icon(84, VIOLET if i % 2 == 0 else PINK), cx - card_w / 2 + 90, y + ch / 2, al)
+        ty = y + ch / 2 - len(lines) * lh / 2 - 6
+        for j, ln in enumerate(lines):
+            paste(canvas, text_img(ln, size, NAVY, "SemiBold"), cx - card_w / 2 + 160, ty + j * lh, al, center=False)
+        y += ch + gap
+    return y
+
+
+def scene3(canvas, t, tx):
+    a, dy = in_out(t, T3, T4 - 0.3)
+    paste(canvas, text_img(tx["benefits_title"], fit_size(tx["benefits_title"], 92, W - 120), NAVY, "ExtraBold"),
+          W / 2, 400 + dy, a)
+    benefit_cards(canvas, t, tx, 560, T3 + 0.3, T4 - 0.3)
+
+
+def cta_block(canvas, t, tx, y, t0, show_arrow=True, show_note=True):
+    p = ease_back(prog(t, t0, 0.6))
+    if p > 0:
+        pulse = 1 + 0.04 * math.sin((t - t0) * 2 * math.pi * 1.6) * prog(t, t0 + 0.6, 0.3)
+        paste(canvas, round_box(780, 170, 85, VIOLET + (255,)), W / 2, y, clamp(p), p * pulse)
+        bsz = fit_size(tx["button"], 64, 640)
+        paste(canvas, text_img(tx["button"], bsz, WHITE, "ExtraBold"), W / 2, y - 6, clamp(p), p * pulse)
+    a, dy = in_out(t, t0 + 0.4, 99)
+    y += 150
+    if PRICE and show_note:
+        txt = f'{tx["price_label"]} {PRICE}' if tx["price_label"] == "от" else f'{PRICE} {tx["price_label"]}'
+        paste(canvas, round_box(560, 110, 55, YELLOW + (255,), shadow=False), W / 2, y + dy, a)
+        paste(canvas, text_img(txt, 56, NAVY, "ExtraBold"), W / 2, y - 4 + dy, a)
+        y += 130
+    if show_note:
+        nsz = fit_size(tx["note"], 40, W - 140, "Medium")
+        paste(canvas, text_img(tx["note"], nsz, NAVY, "Medium"), W / 2, y + dy, a)
+        y += 80
+    for line in (CLINIC_NAME, CLINIC_PHONE) if show_note else ():
+        if line:
+            paste(canvas, text_img(line, 52, VIOLET_D, "Bold"), W / 2, y + dy, a)
+            y += 76
+    if show_arrow:
+        a2 = ease_out(prog(t, t0 + 0.8, 0.5))
+        if a2 > 0:
+            bounce = 18 * math.sin((t - t0) * 2 * math.pi * 1.2)
+            arr = Image.new("RGBA", (240, 240), (0, 0, 0, 0))
+            ImageDraw.Draw(arr).line([(40, 80), (120, 160), (200, 80)], fill=VIOLET + (255,), width=26, joint="curve")
+            paste(canvas, arr.resize((110, 110), Image.LANCZOS), W / 2, y + 40 + bounce, a2)
+    return y
+
+
+def scene4(canvas, t, tx):
+    title_lines(canvas, tx["cta"], t, T4, 99, 330, 100)
+    # маленький спящий зуб
+    a, dy = in_out(t, T4 + 0.2, 99)
+    paste(canvas, CLOUD, W / 2, 990 + dy, a, scale=0.55)
+    paste(canvas, tooth_char(0, 1, 1, t), W / 2, 850 + dy, a, scale=0.42 * (1 + 0.02 * math.sin(t * 2.4)))
+    zzz(canvas, W / 2 + 150, 760 + dy, t, a)
+    cta_block(canvas, t, tx, 1200, T4 + 0.5)
+
+
+def disclaimer(canvas, tx, a=1.0, y=H - 70):
+    lines = wrap(tx["disclaimer"], 30, W - 120, "Medium")
+    for i, ln in enumerate(lines[::-1]):
+        paste(canvas, text_img(ln, 30, NAVY + (170,), "Medium"), W / 2, y - i * 40, a)
+
+
+def render_frame(t, lang):
+    tx = TEXTS[lang]
+    c = Image.new("RGBA", (W, H))
+    draw_bg(c, t, ease_in_out(prog(t, 3.0, 1.0)))
+    if t < T2:
+        scene1(c, t, tx)
+    if T2 - 0.1 <= t < T3:
+        scene2(c, t, tx)
+    if t < T3:
+        scene_hero(c, t)
+    if T3 - 0.05 <= t < T4:
+        scene3(c, t, tx)
+    if t >= T4 - 0.05:
+        scene4(c, t, tx)
+    disclaimer(c, tx)   # дисклеймер мед. рекламы — на всё время ролика
+    return c.convert("RGB")
+
+
+# ------------------------------ макеты -----------------------------
+def maket_story(lang):
+    tx = TEXTS[lang]
+    c = Image.new("RGBA", (W, H))
+    draw_bg(c, 1.2, 1.0)
+    badge = tx["post_badge"]
+    paste(c, round_box(int(font(38, "ExtraBold").getlength(badge)) + 80, 80, 40, YELLOW + (255,), shadow=False),
+          W / 2, 150)
+    paste(c, text_img(badge, 38, NAVY, "ExtraBold"), W / 2, 146)
+    for i, line in enumerate(tx["post_title"]):
+        sz = fit_size(line, 100, W - 100)
+        paste(c, text_img(line, sz, VIOLET_D if i else NAVY, "ExtraBold"), W / 2, 280 + i * 118)
+    sub = tx["headline_sub"]
+    paste(c, text_img(sub, fit_size(sub, 42, W - 140, "Medium"), NAVY, "Medium"), W / 2, 500)
+    moon(c, 190, 720)
+    paste(c, CLOUD, W / 2, 950, scale=0.66)
+    paste(c, tooth_char(0, 1, 1, 1.2), W / 2, 790, scale=0.48)
+    zzz_static(c, W / 2 + 150, 700)
+    if PRICE:
+        txt = f'{tx["price_label"]} {PRICE}' if tx["price_label"] == "от" else f'{PRICE} {tx["price_label"]}'
+        paste(c, round_box(400, 90, 45, YELLOW + (255,)), 860, 940, angle=8)
+        paste(c, text_img(txt, 44, NAVY, "ExtraBold"), 860, 936, angle=8)
+    benefit_cards(c, 99, tx, 1020, 0, 999, card_w=960, size=36, min_h=104, gap=18)
+    cta_block(c, 99, tx, 1700, 0, show_arrow=False, show_note=False)
+    disclaimer(c, tx, y=H - 50)
+    return c.convert("RGB")
+
+
+def maket_post(lang):
+    PW, PH = 1080, 1350
+    tx = TEXTS[lang]
+    c = Image.new("RGBA", (PW, PH))
+    c.alpha_composite(grad(NIGHT_TOP, NIGHT_BOT, PW, PH))
+    sd = ImageDraw.Draw(c)
+    for x, y, r, _ in STARS[:7]:
+        star(sd, x, y * 0.7, r, (255, 255, 255, 200))
+    badge = tx["post_badge"]
+    bw = int(font(34, "ExtraBold").getlength(badge)) + 70
+    paste(c, round_box(bw, 70, 35, YELLOW + (255,), shadow=False), 70 + bw / 2, 110)
+    paste(c, text_img(badge, 34, NAVY, "ExtraBold"), 70 + bw / 2, 106)
+    sz = min(fit_size(line, 92, 620) for line in tx["post_title"])
+    for i, line in enumerate(tx["post_title"]):
+        paste(c, text_img(line, sz, VIOLET_D if i else NAVY, "ExtraBold"), 70, 170 + i * 108, center=False)
+    moon(c, 930, 180, r=80)
+    # герой справа снизу
+    paste(c, CLOUD, 760, 1090, scale=0.62)
+    paste(c, tooth_char(0, 1, 1, 1.2), 760, 930, scale=0.56)
+    zzz_static(c, 880, 800)
+    # преимущества слева
+    y = 440
+    for i, b in enumerate(tx["benefits"][:3]):
+        lines = wrap(b, 36, 380, "SemiBold")
+        paste(c, check_icon(64, VIOLET if i % 2 == 0 else PINK), 102, y + 32)
+        for j, ln in enumerate(lines):
+            paste(c, text_img(ln, 36, NAVY, "SemiBold"), 150, y + j * 46, center=False)
+        y += max(110, len(lines) * 46 + 50)
+    # кнопка
+    paste(c, round_box(440, 110, 55, VIOLET + (255,)), 70 + 220, 1110)
+    paste(c, text_img(tx["button"], fit_size(tx["button"], 46, 380), WHITE, "ExtraBold"), 70 + 220, 1106)
+    yy = 1195
+    for line in ([f'{tx["price_label"]} {PRICE}' if tx["price_label"] == "от" else f'{PRICE} {tx["price_label"]}']
+                 if PRICE else []) + [x for x in (CLINIC_NAME, CLINIC_PHONE) if x]:
+        paste(c, text_img(line, 36, VIOLET_D, "Bold"), 290, yy)
+        yy += 48
+    disclaimer(c, tx, y=PH - 40)
+    return c.convert("RGB")
+
+
+# ------------------------------ music ------------------------------
+def make_music(path, sr=44100):
+    """Спокойная «колыбельная»: тревожные такты в начале, затем мягкая мелодия."""
+    n = int(DUR * sr)
+    tt = np.arange(n) / sr
+    out = np.zeros(n)
+    beat = 60 / 96
+
+    def note(t0, f, dur, amp, decay=3.0):
+        a0, a1 = int(t0 * sr), min(n, int((t0 + dur) * sr))
+        if a0 >= n:
+            return
+        s = tt[a0:a1] - tt[a0]
+        env = np.minimum(1, s / 0.01) * np.exp(-s * decay)
+        out[a0:a1] += amp * env * (np.sin(2 * np.pi * f * s) + 0.25 * np.sin(4 * np.pi * f * s))
+
+    # 0–3 с: тревожная пульсация (минор)
+    for b in range(int(T2 / (beat / 2))):
+        note(b * beat / 2, [220.0, 233.08][b % 2], 0.25, 0.10, 10)
+    # 3–15 с: колыбельная, музыкальная шкатулка (C – Am – F – G)
+    chords = [[261.63, 329.63, 392.0], [220.0, 261.63, 329.63], [174.61, 220.0, 261.63], [196.0, 246.94, 293.66]]
+    mel = [784, 659, 698, 659, 587, 523, 587, 659, 523, 440, 523, 587, 659, 587, 523, 494]
+    bar = beat * 4
+    k = 0
+    t0 = T2
+    while t0 < DUR:
+        ch = chords[k % 4]
+        for f in ch:
+            note(t0, f / 2, bar, 0.05, 0.6)
+        for e in range(4):
+            note(t0 + e * beat, mel[(k * 4 + e) % len(mel)], beat * 1.5, 0.12, 2.5)
+            note(t0 + e * beat + beat / 2, ch[e % 3] * 2, beat, 0.04, 4)
+        t0 += bar
+        k += 1
+    # «вжух» на сменах сцен
+    for ts in (T2, T3, T4):
+        a0, a1 = int((ts - 0.3) * sr), int((ts + 0.1) * sr)
+        s = np.linspace(0, 1, a1 - a0)
+        noise = np.convolve(np.random.randn(a1 - a0), np.ones(30) / 30, "same")
+        out[a0:a1] += 0.2 * noise * np.sin(np.pi * s) ** 2
+    fade = int(1.0 * sr)
+    out[-fade:] *= np.linspace(1, 0, fade)
+    out /= np.max(np.abs(out)) + 1e-9
+    pcm = (out * 0.7 * 32767).astype(np.int16)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+
+
+# ------------------------------ render -----------------------------
+def render_video(lang):
+    out = os.path.join(OUT_DIR, f"sevoran_{lang}.mp4")
+    audio = os.path.join(OUT_DIR, "sevoran_music.wav")
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+           "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
+    if MUSIC:
+        np.random.seed(7)
+        make_music(audio)
+        cmd += ["-i", audio, "-c:a", "aac", "-b:a", "160k", "-shortest"]
+    cmd += ["-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    total = int(DUR * FPS)
+    for i in range(total):
+        proc.stdin.write(render_frame(i / FPS, lang).tobytes())
+        if i % 90 == 0:
+            print(f"[{lang}] кадр {i}/{total}")
+    proc.stdin.close()
+    proc.wait()
+    if MUSIC and os.path.exists(audio):
+        os.remove(audio)
+    print("Готово:", out)
+
+
+def render_makets():
+    for lang in TEXTS:
+        maket_story(lang).save(os.path.join(OUT_DIR, f"sevoran_story_{lang}.png"))
+        maket_post(lang).save(os.path.join(OUT_DIR, f"sevoran_post_{lang}.png"))
+    print("Макеты готовы: out/sevoran_story_*.png, out/sevoran_post_*.png")
+
+
+if __name__ == "__main__":
+    os.makedirs(OUT_DIR, exist_ok=True)
+    args = sys.argv[1:]
+    if args and args[0] == "preview":
+        lang = args[1]
+        for ts in map(float, args[2:]):
+            render_frame(ts, lang).save(os.path.join(OUT_DIR, f"preview_{lang}_{ts:.1f}.png"))
+    elif args and args[0] == "maket":
+        render_makets()
+    else:
+        render_makets()
+        for lang in TEXTS:
+            render_video(lang)
