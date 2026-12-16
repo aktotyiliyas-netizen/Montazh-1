@@ -48,3 +48,17 @@ python3 make_sevoran.py           # всё
 python3 make_sevoran.py maket     # только макеты
 python3 make_sevoran.py preview kz 1.5 5 9 13
 ```
+
+### Дополнительные варианты — `make_variants.py`
+
+| Файл | Что это |
+|---|---|
+| `out/sevoran_mix_{lullaby,lofi,dynamic,dombyra}_kz.mp4` | ролик mix с другой музыкой: колыбельная, lo-fi, динамичная, домбыра + бит |
+| `out/sevoran_short_kz.mp4`, `_ru` | короткий 7,5 сек: фото → видео клиники → CTA (для Stories) |
+| `out/sevoran_qa_kz.mp4`, `_ru` | «Ата-ана сұрайды — дәрігер жауап береді», 3 вопроса, 22,6 сек |
+| `out/sevoran_hook{A,B,C,D}_kz.mp4` | ролик mix с 4 разными крючками для A/B-теста |
+| `out/sevoran_mix_4x5_*.mp4`, `out/sevoran_mix_1x1_*.mp4` | ролик mix для ленты 4:5 и 1:1 |
+
+```
+python3 make_variants.py all        # или: music | short | qa | hooks | formats
+```

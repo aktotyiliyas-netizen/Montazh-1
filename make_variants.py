@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+"""Севоран — дополнительные варианты для таргета (на основе make_sevoran.py).
+
+  python3 make_variants.py music     — ролик mix с 4 другими музыкальными стилями (kz)
+  python3 make_variants.py short     — короткий ролик 7,5 сек (kz + ru)
+  python3 make_variants.py qa        — «Вопрос родителя — ответ врача» (kz + ru)
+  python3 make_variants.py hooks     — ролик mix с 4 разными крючками (kz), для A/B-теста
+  python3 make_variants.py formats   — ролик mix в 4:5 и 1:1 для ленты (kz + ru)
+  python3 make_variants.py all       — всё сразу
+
+Вся музыка синтезируется кодом — без авторских прав.
+"""
+import math
+import os
+import subprocess
+import sys
+import wave
+
+import numpy as np
+from PIL import Image, ImageFilter
+
+import make_sevoran as S
+from make_sevoran import (W, H, FPS, NAVY, VIOLET, VIOLET_D, YELLOW, CORAL, WHITE, NIGHT_TOP,
+                          TEXTS, MIX, OUT_DIR, ROOT, clamp, prog, ease_out, ease_back, ease_in_out,
+                          paste, round_box, text_img, font, wrap, kinetic, iris, cover, photo,
+                          photo_layers, clinic_layers, disclaimer, draw_bg, tooth_char, CLOUD, zzz)
+
+SR = 44100
+
+# ============================== МУЗЫКА ==============================
+def _env(n, att=0.005):
+    s = np.arange(n) / SR
+    return s, np.minimum(1, s / att)
+
+
+def pluck(f, d=0.6, decay=4.0, harm=6, bright=3.0):
+    s, a = _env(int(d * SR), 0.003)
+    return a * sum(np.sin(2 * np.pi * k * f * s) * np.exp(-s * (decay + bright * k)) / k for k in range(1, harm + 1))
+
+
+def dombyra(f, d=0.5):
+    """Шертпе: яркий «носовой» щипок с лёгким дребезгом."""
+    s, a = _env(int(d * SR), 0.002)
+    out = sum(np.sin(2 * np.pi * k * f * s * (1 + 0.0015 * k)) * np.exp(-s * (5 + 2.2 * k)) * (1.0 if k % 2 else 0.6) / k
+              for k in range(1, 10))
+    return a * out
+
+
+def bell(f, d=1.2, decay=3.0):
+    s, a = _env(int(d * SR), 0.002)
+    return a * (np.sin(2 * np.pi * f * s) + 0.3 * np.sin(2 * np.pi * f * 4.02 * s) * np.exp(-s * 7)) * np.exp(-s * decay)
+
+
+def rhodes(f, d=1.6):
+    s, a = _env(int(d * SR), 0.004)
+    trem = 1 + 0.15 * np.sin(2 * np.pi * 4.5 * s)
+    return a * trem * (np.sin(2 * np.pi * f * s) + 0.25 * np.sin(2 * np.pi * 2 * f * s) * np.exp(-s * 5)) * np.exp(-s * 1.6)
+
+
+def pad(freqs, d):
+    s = np.arange(int(d * SR)) / SR
+    env = np.minimum(1, s / 0.6) * np.minimum(1, (d - s) / 0.6)
+    return env * sum(np.sin(2 * np.pi * f * s) + 0.5 * np.sin(2 * np.pi * f * 1.004 * s) for f in freqs) / len(freqs)
+
+
+def saw(f, d, cutoff_h=8):
+    s, a = _env(int(d * SR), 0.003)
+    return a * sum(np.sin(2 * np.pi * k * f * s) / k for k in range(1, cutoff_h)) * np.exp(-s * 6)
+
+
+def kick(d=0.35, f0=50, sweep=90, decay=10):
+    s = np.arange(int(d * SR)) / SR
+    return np.sin(2 * np.pi * (f0 * s + sweep / 28 * (1 - np.exp(-s * 28)))) * np.exp(-s * decay)
+
+
+def noise(d, decay, hp=0, lp=0, rng=np.random.default_rng(3)):
+    x = rng.standard_normal(int(d * SR))
+    if lp > 1:
+        x = np.convolve(x, np.ones(lp) / lp, "same")
+    if hp > 1:
+        x = x - np.convolve(x, np.ones(hp) / hp, "same")
+    return x * np.exp(-np.arange(len(x)) / SR * decay)
+
+
+class Mix:
+    def __init__(self, dur):
+        self.n = int(dur * SR)
+        self.L, self.R = np.zeros(self.n), np.zeros(self.n)
+        self.dur = dur
+
+    def add(self, t0, sig, gain=1.0, pan=0.0):
+        a0 = int(t0 * SR)
+        if a0 < 0 or a0 >= self.n:
+            return
+        a1 = min(self.n, a0 + len(sig))
+        self.L[a0:a1] += gain * (1 - max(0, pan)) * sig[:a1 - a0]
+        self.R[a0:a1] += gain * (1 + min(0, pan)) * sig[:a1 - a0]
+
+    def whooshes(self, times, gain=0.22):
+        rng = np.random.default_rng(9)
+        for ts in times:
+            b0, b1 = int((ts - 0.3) * SR), min(self.n, int((ts + 0.15) * SR))
+            w = np.convolve(rng.standard_normal(b1 - b0), np.ones(25) / 25, "same") * np.sin(np.linspace(0, np.pi, b1 - b0)) ** 2
+            self.L[b0:b1] += gain * w
+            self.R[b0:b1] += gain * w
+
+    def save(self, path, lowpass=0, drive=1.3):
+        st = np.stack([self.L, self.R], 1)
+        if lowpass > 1:
+            k = np.ones(lowpass) / lowpass
+            st = np.stack([np.convolve(st[:, 0], k, "same"), np.convolve(st[:, 1], k, "same")], 1)
+        fade = int(1.2 * SR)
+        st[-fade:] *= np.linspace(1, 0, fade)[:, None]
+        st = np.tanh(st / (np.max(np.abs(st)) + 1e-9) * drive)
+        rms = np.sqrt((st ** 2).mean()) + 1e-9
+        st = np.clip(st * (10 ** (-17 / 20) / rms), -0.95, 0.95)      # одинаковая громкость у всех стилей
+        pcm = (st * 32767).astype(np.int16)
+        with wave.open(path, "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(SR)
+            w.writeframes(pcm.tobytes())
+
+
+def grid(dur, bpm, drop):
+    beat = 60 / bpm
+    bar = beat * 4
+    base = drop - bar * math.ceil(drop / bar)
+    return beat, [(b, base + b * bar) for b in range(int((dur - base) / bar) + 1)]
+
+
+def music_lullaby(path, dur, drop=3.0, whooshes=()):
+    """Колыбельная: музыкальная шкатулка + мягкий пэд, 76 BPM, без барабанов."""
+    m = Mix(dur)
+    beat, bars = grid(dur, 76, drop)
+    chords = [[261.63, 329.63, 392.0], [220.0, 261.63, 329.63], [174.61, 220.0, 261.63], [196.0, 246.94, 293.66]]
+    for b, t0 in bars:
+        ch = chords[b % 4]
+        m.add(t0, pad([f / 2 for f in ch], beat * 4 + 0.6), 0.10)
+        arp = ch + [ch[1] * 2, ch[0] * 2, ch[2]]
+        for e in range(8):
+            m.add(t0 + e * beat / 2, bell(arp[e % 6] * 2, 1.4, 2.5), 0.09 if t0 >= drop else 0.06, pan=0.3 * math.sin(e))
+        if t0 >= drop:
+            m.add(t0, bell(ch[0], 2.0, 1.5), 0.10)
+    m.whooshes(whooshes, 0.12)
+    m.save(path, lowpass=3, drive=1.1)
+
+
+def music_lofi(path, dur, drop=3.0, whooshes=()):
+    """Lo-fi: электропиано (Rhodes), свинг-бит, «винил», 82 BPM."""
+    m = Mix(dur)
+    beat, bars = grid(dur, 82, drop)
+    chords = [[261.63, 329.63, 392.0, 493.88], [220.0, 261.63, 329.63, 392.0],
+              [293.66, 349.23, 440.0, 523.25], [196.0, 246.94, 293.66, 349.23]]
+    bass = [65.41, 55.0, 73.42, 49.0]
+    sw = beat * 0.58   # свинг
+    for b, t0 in bars:
+        ch = chords[b % 4]
+        for j, f in enumerate(ch):
+            m.add(t0 + j * 0.018, rhodes(f, 2.2), 0.09, pan=-0.2 + 0.13 * j)
+            m.add(t0 + beat + sw + j * 0.018, rhodes(f, 1.2), 0.05, pan=0.2 - 0.13 * j)
+        if t0 >= drop:
+            m.add(t0, pluck(bass[b % 4], 1.4, decay=2.5, harm=3, bright=1), 0.4)
+            m.add(t0 + 2 * beat + sw, pluck(bass[b % 4], 0.8, decay=3, harm=3, bright=1), 0.3)
+            for k, (pos, kind) in enumerate([(0, "k"), (1, "s"), (2 + 0.58, "k"), (3, "s")]):
+                if kind == "k":
+                    m.add(t0 + pos * beat, kick(0.3, 45, 60, 12), 0.55)
+                else:
+                    m.add(t0 + pos * beat, noise(0.2, 18, hp=4, lp=3), 0.13)
+            for h in range(4):
+                m.add(t0 + h * beat + sw, noise(0.05, 70, hp=3), 0.035, pan=0.4)
+                m.add(t0 + h * beat, noise(0.04, 80, hp=3), 0.03, pan=0.4)
+    rng = np.random.default_rng(4)
+    for _ in range(int(dur * 14)):          # потрескивание винила
+        m.add(rng.uniform(0, dur), noise(0.004, 900, hp=2), 0.05 * rng.uniform(0.3, 1), pan=rng.uniform(-0.6, 0.6))
+    m.whooshes(whooshes, 0.15)
+    m.save(path, lowpass=4, drive=1.4)
+
+
+def music_dynamic(path, dur, drop=3.0, whooshes=()):
+    """Динамичный: 126 BPM, бочка на каждую долю, бас на офбит, арпеджио. Для коротких роликов."""
+    m = Mix(dur)
+    beat, bars = grid(dur, 126, drop)
+    chords = [[220.0, 261.63, 329.63], [174.61, 220.0, 261.63], [261.63, 329.63, 392.0], [196.0, 246.94, 293.66]]
+    bass = [55.0, 43.65, 65.41, 49.0]
+    for b, t0 in bars:
+        ch = chords[b % 4]
+        on = t0 >= drop
+        for e in range(16):
+            m.add(t0 + e * beat / 4, saw(ch[e % 3] * 2, 0.18, 6), 0.05 if on else 0.035, pan=0.35 if e % 2 else -0.35)
+        if on:
+            for k in range(4):
+                m.add(t0 + k * beat, kick(0.3, 52, 110, 11), 0.75)
+                m.add(t0 + (k + 0.5) * beat, saw(bass[b % 4], 0.22, 5), 0.32)
+                m.add(t0 + (k + 0.5) * beat, noise(0.05, 60, hp=2), 0.05)
+                if k % 2:
+                    m.add(t0 + k * beat, noise(0.16, 20, hp=6), 0.2)
+            m.add(t0, pad([f * 2 for f in ch], beat * 4), 0.05)
+    # подъём перед drop
+    r = noise(1.2, 0, hp=4)
+    r *= np.linspace(0, 1, len(r)) ** 3
+    m.add(drop - 1.2, r, 0.08)
+    m.whooshes(whooshes, 0.25)
+    m.save(path, drive=1.6)
+
+
+def music_dombyra(path, dur, drop=3.0, whooshes=()):
+    """Ұлттық реңк: домбыра-шертпе (пентатоника ля-минор) + современный бит, 104 BPM."""
+    m = Mix(dur)
+    beat, bars = grid(dur, 104, drop)
+    A, C, D, E, G = 220.0, 261.63, 293.66, 329.63, 392.0
+    roots = [A / 2, A / 2, G / 2, E / 2]
+    tunes = [[A, C, D, E], [E, D, C, A], [G, E, D, C], [D, E, A, A]]
+    for b, t0 in bars:
+        r = roots[b % 4]
+        tune = tunes[b % 4]
+        on = t0 >= drop
+        # «тақ-та-тақ» триольный страм: бас-струна + мелодия
+        for k in range(4):
+            for j, frac in enumerate((0, 1 / 3, 2 / 3)):
+                st = t0 + (k + frac) * beat
+                if j == 0:
+                    m.add(st, dombyra(r, 0.45), 0.16, pan=-0.15)
+                    m.add(st, dombyra(r * 1.5, 0.45), 0.09, pan=-0.15)
+                else:
+                    m.add(st, dombyra(tune[k] if j == 1 else tune[k] * 1.5, 0.35), 0.11 if j == 1 else 0.06, pan=0.2)
+        if on:
+            for k in range(4):
+                if k % 2 == 0:
+                    m.add(t0 + k * beat, kick(0.4, 46, 70, 8), 0.7)
+                else:
+                    m.add(t0 + k * beat, noise(0.25, 14, lp=4) + 0.4 * kick(0.25, 120, 40, 16)[:int(0.25 * SR)], 0.18)
+                m.add(t0 + (k + 0.5) * beat, noise(0.05, 70, hp=3), 0.04, pan=0.3)
+            m.add(t0, pad([r * 2, r * 3], beat * 4), 0.05)
+    m.whooshes(whooshes, 0.2)
+    m.save(path, drive=1.4)
+
+
+STYLES = {"lullaby": music_lullaby, "lofi": music_lofi, "dynamic": music_dynamic, "dombyra": music_dombyra}
+
+
+# ============================ ВИДЕО-ХЕЛПЕРЫ ============================
+def encode(out, dur, frame_fn, music_fn, drop, whooshes):
+    audio = out + ".wav"
+    music_fn(audio, dur, drop=drop, whooshes=whooshes)
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+           "-r", str(FPS), "-i", "-", "-i", audio, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k",
+           "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+           "-t", f"{dur:.2f}", out]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    total = int(dur * FPS)
+    for i in range(total):
+        proc.stdin.write(frame_fn(i / FPS).convert("RGB").tobytes())
+    proc.stdin.close()
+    proc.wait()
+    os.remove(audio)
+    print("Готово:", out, f"({dur:.1f} c)")
+
+
+def photo_hook_frame(t, t_len, lines, hl):
+    P = photo_layers()
+    c = cover(photo(), W, H, zoom=1.14 + 0.1 * ease_in_out(prog(t, 0, t_len)), focus=(S.PHOTO_FOCUS[0], 0.2))
+    c.alpha_composite(P["bottom"])
+    c.alpha_composite(P["day"])
+    kinetic(c, lines, t, 0.15, 250, 104, NAVY, CORAL, hl, marker=YELLOW + (150,))
+    return c
+
+
+# =========================== КОРОТКИЙ 7,5 с ===========================
+SHORT = {
+    "kz": {"sol": [["Севоранмен"], ["ұйқыда", "емдейміз"]], "sol_hl": {"ұйқыда"}, "cta": [["Жазылыңыз!"]]},
+    "ru": {"sol": [["Лечим", "во", "сне"], ["под", "Севораном"]], "sol_hl": {"во", "сне"}, "cta": [["Запишитесь!"]]},
+}
+
+
+def render_short(lang):
+    tx, mx, sh = TEXTS[lang], MIX[lang], SHORT[lang]
+    TA, TB, dur = 2.2, 5.0, 7.5
+    reader = S.ClinicReader(os.path.join(ROOT, S.CLINIC_VIDEO), 2.5)
+    L = clinic_layers()
+
+    def frame(t):
+        if t < TA:
+            c = photo_hook_frame(t, TA, mx["hook"], mx["hook_hl"])
+        elif t < TB:
+            c = reader.next().copy()
+            c.alpha_composite(L["shade"])
+            kinetic(c, sh["sol"], t, TA + 0.1, 380, 104, WHITE, YELLOW, sh["sol_hl"], stroke=4)
+            a = ease_out(prog(t, TA + 0.2, 0.4))
+            tag = S.CLINIC_NAME or tx["real_tag"]
+            tw = int(font(34, "ExtraBold").getlength(tag)) + 80
+            paste(c, round_box(tw, 70, 35, CORAL + (255,), shadow=False), W / 2, 250, a)
+            paste(c, text_img(tag, 34, WHITE, "ExtraBold"), W / 2, 246, a)
+        else:
+            c = Image.new("RGBA", (W, H))
+            draw_bg(c, t, 1.0)
+            kinetic(c, sh["cta"], t, TB + 0.1, 330, 110, VIOLET_D, VIOLET_D, ())
+            a = ease_out(prog(t, TB + 0.2, 0.4))
+            paste(c, CLOUD, W / 2, 760, a, scale=0.5)
+            paste(c, tooth_char(0, 1, 1, t), W / 2, 630, a, scale=0.38)
+            zzz(c, W / 2 + 140, 560, t, a)
+            S.cta_block(c, t, tx, 1000, TB + 0.3)
+        for tc in (TA, TB):
+            iris(c, t, tc, VIOLET)
+        disclaimer(c, tx, col=(255, 255, 255, 220) if TA <= t < TB else NAVY + (170,))
+        return c
+
+    encode(os.path.join(OUT_DIR, f"sevoran_short_{lang}.mp4"), dur, frame, music_dynamic, TA, (TA, TB))
+    reader.close()
+
+
+# ===================== ВОПРОС РОДИТЕЛЯ — ОТВЕТ ВРАЧА =====================
+QA = {
+    "kz": {
+        "hook": [["Ата-аналардың"], ["3", "сұрағы"]], "hook_hl": {"3", "сұрағы"},
+        "parent": "Ата-ана", "doctor": "Дәрігер",
+        "qa": [("Севоран деген не?",
+                "Маска арқылы берілетін ингаляциялық наркоз. Бала тез ұйықтап, тез оянады."),
+               ("Бұл қауіпсіз бе?",
+                "Емдеу алдында анестезиолог баланы тексереді, процедура бойы мониторда бақылайды."),
+               ("Неше жастан болады?",
+                "Баланың жасы мен денсаулығына қарай анестезиолог кеңесте шешеді.")],
+    },
+    "ru": {
+        "hook": [["3", "вопроса"], ["родителей"]], "hook_hl": {"3", "вопроса"},
+        "parent": "Родитель", "doctor": "Врач",
+        "qa": [("Что такое Севоран?",
+                "Ингаляционный наркоз через маску. Ребёнок быстро засыпает и быстро просыпается."),
+               ("Это безопасно?",
+                "Перед лечением анестезиолог осматривает ребёнка и следит за ним по монитору всю процедуру."),
+               ("С какого возраста?",
+                "Решение принимает анестезиолог на консультации — с учётом возраста и здоровья.")],
+    },
+}
+
+
+def qa_bg():
+    if "bg" not in _qa:
+        r = S.ClinicReader(os.path.join(ROOT, S.CLINIC_VIDEO), 5.0)
+        fr = r.next()
+        r.close()
+        bg = fr.filter(ImageFilter.GaussianBlur(30))
+        bg.alpha_composite(Image.new("RGBA", (W, H), NIGHT_TOP + (215,)))
+        _qa["bg"] = bg
+    return _qa["bg"]
+
+
+_qa = {}
+
+
+def bubble(c, text, x_side, y, a, scale, col, txt_col, size, label, label_col):
+    lines = wrap(text, size, 840, "Bold" if txt_col == NAVY else "SemiBold")
+    lh = int(size * 1.3)
+    bw = min(W - 100, int(max(font(size, "Bold").getlength(l) for l in lines)) + 100)
+    bh = len(lines) * lh + 70
+    cx = 60 + bw / 2 if x_side == "left" else W - 60 - bw / 2
+    paste(c, round_box(bw, bh, 44, col + (255,)), cx, y + bh / 2, a, scale)
+    lx = 80 if x_side == "left" else W - 80 - font(30, "Bold").getlength(label)
+    paste(c, text_img(label, 36, label_col, "Bold"), lx, y - 58, a, center=False)
+    if scale > 0.98:
+        for j, l in enumerate(lines):
+            paste(c, text_img(l, size, txt_col, "Bold" if txt_col == NAVY else "SemiBold"),
+                  cx - bw / 2 + 50, y + 30 + j * lh, a, center=False)
+    return y + bh
+
+
+def render_qa(lang):
+    tx, q = TEXTS[lang], QA[lang]
+    T0, step = 2.8, 5.2
+    TD = T0 + step * len(q["qa"])
+    dur = TD + 4.2
+
+    def frame(t):
+        if t < T0:
+            c = photo_hook_frame(t, T0, q["hook"], q["hook_hl"])
+        elif t < TD:
+            c = qa_bg().copy()
+            k = int((t - T0) // step)
+            u = t - T0 - k * step
+            ques, ans = q["qa"][k]
+            out = 1 - ease_in_out(prog(u, step - 0.35, 0.3))
+            # счётчик 1/3
+            paste(c, round_box(190, 84, 42, YELLOW + (255,), shadow=False), W / 2, 330, out)
+            paste(c, text_img(f"{k + 1} / {len(q['qa'])}", 44, NAVY, "ExtraBold"), W / 2, 326, out)
+            # вопрос: печатается
+            n_ch = int(len(ques) * clamp(u / 0.7))
+            p = ease_back(prog(u, 0.0, 0.35))
+            y = bubble(c, ques[:max(1, n_ch)], "left", 600, out * clamp(p), 1.0, WHITE, NAVY, 70, q["parent"], NAVY)
+            # «печатает…» → ответ
+            ya = y + 140
+            if 0.9 < u < 1.5:
+                dots = "•" * (1 + int(u * 6) % 3)
+                paste(c, round_box(180, 96, 48, VIOLET + (255,)), W - 60 - 90, ya + 48, out)
+                paste(c, text_img(dots.replace("•", "."), 64, WHITE, "ExtraBold"), W - 60 - 90, ya + 34, out)
+            if u >= 1.5:
+                pa = ease_back(prog(u, 1.5, 0.4))
+                bubble(c, ans, "right", ya, out * clamp(pa * 2), 0.6 + 0.4 * pa, VIOLET, WHITE, 54, q["doctor"], VIOLET_D)
+        else:
+            c = Image.new("RGBA", (W, H))
+            draw_bg(c, t, 1.0)
+            S.scene4(c, t - TD + S.T4, tx)
+        for tc in (T0, TD):
+            iris(c, t, tc, VIOLET)
+        disclaimer(c, tx)
+        return c
+
+    whoosh = [T0, TD] + [T0 + step * k for k in range(1, len(q["qa"]))]
+    encode(os.path.join(OUT_DIR, f"sevoran_qa_{lang}.mp4"), dur, frame, music_lofi, T0, whoosh)
+
+
+# ============================ КРЮЧКИ A/B ============================
+HOOKS_KZ = {
+    "A": ([["Бала", "жыламайды,"], ["сіз", "уайымдамайсыз"]], {"жыламайды,"}),
+    "B": ([["Барлық", "тіс", "—"], ["бір", "ұйқыда"]], {"бір", "ұйқыда"}),
+    "C": ([["Анестезиолог"], ["үнемі", "бақылауда"]], {"Анестезиолог"}),
+    "D": ([["Балаңыз", "тіс", "дәрігерінен"], ["қорықпай", "өссін"]], {"қорықпай"}),
+}
+
+
+def render_hooks():
+    for key, (lines, hl) in HOOKS_KZ.items():
+        mx = dict(MIX["kz"], hook=lines, hook_hl=hl)
+        S.render_mix("kz", mx=mx, name=f"sevoran_hook{key}")
+
+
+# ============================ МУЗЫКА / ФОРМАТЫ ============================
+def render_music():
+    for style, fn in STYLES.items():
+        S.remix_audio("kz", "sevoran_mix", music=fn, out_name=f"sevoran_mix_{style}")
+
+
+def render_formats():
+    for lang in TEXTS:
+        src = os.path.join(OUT_DIR, f"sevoran_mix_{lang}.mp4")
+        for name, (fw, fh) in {"4x5": (1080, 1350), "1x1": (1080, 1080)}.items():
+            out = os.path.join(OUT_DIR, f"sevoran_mix_{name}_{lang}.mp4")
+            fc = (f"[0:v]scale={fw}:{fh}:force_original_aspect_ratio=increase,crop={fw}:{fh},boxblur=40:2,"
+                  f"eq=brightness=-0.04:saturation=1.1[bg];[0:v]scale=-2:{fh}[fg];[bg][fg]overlay=(W-w)/2:0[v]")
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-filter_complex", fc, "-map", "[v]",
+                            "-map", "0:a", "-c:v", "libx264", "-preset", "slow", "-crf", "19", "-pix_fmt", "yuv420p",
+                            "-c:a", "copy", "-movflags", "+faststart", out], check=True)
+            print("Готово:", out)
+
+
+if __name__ == "__main__":
+    os.makedirs(OUT_DIR, exist_ok=True)
+    what = sys.argv[1] if len(sys.argv) > 1 else "all"
+    langs = sys.argv[2:] or list(TEXTS)
+    if what in ("music", "all"):
+        render_music()
+    if what in ("formats", "all"):
+        render_formats()
+    if what in ("short", "all"):
+        for lg in langs:
+            render_short(lg)
+    if what in ("qa", "all"):
+        for lg in langs:
+            render_qa(lg)
+    if what in ("hooks", "all"):
+        render_hooks()
+    if what.startswith("preview_"):      # preview_short kz 1 3 6
+        kind, lg = what.split("_", 1)[1], sys.argv[2]
+        print("preview not implemented for", kind)

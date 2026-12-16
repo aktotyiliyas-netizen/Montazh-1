@@ -1216,7 +1216,7 @@ def make_music_pop(path, dur, drop=3.0, whooshes=(), sr=44100):
         w.writeframes(pcm.tobytes())
 
 
-def remix_audio(lang, name="sevoran_mix"):
+def remix_audio(lang, name="sevoran_mix", music=None, out_name=None):
     """Заменить музыку в готовом ролике mix без перерендера картинки."""
     vid = os.path.join(OUT_DIR, f"{name}_{lang}.mp4")
     TA, TB = 3.0, 6.0
@@ -1225,7 +1225,7 @@ def remix_audio(lang, name="sevoran_mix"):
     TD = TC + 3.8
     dur = TD + 4.2
     audio = os.path.join(OUT_DIR, "sevoran_pop.wav")
-    make_music_pop(audio, dur, drop=TA, whooshes=(TA, TB, TC, TD))
+    (music or make_music_pop)(audio, dur, drop=TA, whooshes=(TA, TB, TC, TD))
     tmp = vid + ".tmp.mp4"
     src = os.path.join(ROOT, CLINIC_VIDEO)
     dl = int(TB * 1000)
@@ -1239,19 +1239,20 @@ def remix_audio(lang, name="sevoran_mix"):
         cmd += ["-map", "0:v", "-map", "1:a"]
     cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{dur:.2f}", tmp]
     subprocess.run(cmd, check=True)
-    os.replace(tmp, vid)
+    dst = os.path.join(OUT_DIR, f"{out_name}_{lang}.mp4") if out_name else vid
+    os.replace(tmp, dst)
     os.remove(audio)
-    print("Музыка заменена:", vid)
+    print("Музыка:", dst)
 
 
-def render_mix(lang):
-    tx, mx = TEXTS[lang], MIX[lang]
+def render_mix(lang, mx=None, name="sevoran_mix", style=None):
+    tx, mx = TEXTS[lang], (mx or MIX[lang])
     TA, TB = 3.0, 6.0                       # фото → мульт → видео
     seg = clinic_len()
     TC = TB + seg                           # видео → шаги
     TD = TC + 3.8                           # шаги → CTA
     dur = TD + 4.2
-    out = os.path.join(OUT_DIR, f"sevoran_mix_{lang}.mp4")
+    out = os.path.join(OUT_DIR, f"{name}_{lang}.mp4")
     audio = os.path.join(OUT_DIR, "sevoran_music.wav")
     global DUR
     saved, DUR = DUR, dur
@@ -1373,7 +1374,7 @@ def render_mix(lang):
     proc.wait()
     os.remove(audio)
     print("Готово:", out, f"({dur:.1f} c)")
-    remix_audio(lang)
+    remix_audio(lang, name) if style is None else None
 
 
 def render_video(lang, frame_fn=None, name="sevoran"):
