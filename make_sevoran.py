@@ -23,7 +23,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 # ============================ НАСТРОЙКИ ============================
-CLINIC_NAME = ""        # например "Smile Kids" — пусто = не показывать
+CLINIC_NAME = "ASYLBER DENTAL"   # пусто = не показывать
 CLINIC_PHONE = ""       # например "+7 700 000 00 00" — пусто = не показывать
 PRICE = ""              # например "45 000 ₸" — пусто = не показывать
 
@@ -47,6 +47,7 @@ TEXTS = {
         "disclaimer": "Қарсы көрсетілімдері бар. Маман кеңесі қажет.",
         "post_title": ["Балалар тісін", "ұйқыда емдеу"],
         "post_badge": "СЕВОРАН ГАЗЫ",
+        "address": "Шымкент, Қожанов көшесі, 2/5",
     },
     "ru": {
         "hook": ["Ребёнок боится", "лечить зубы?"],
@@ -67,6 +68,7 @@ TEXTS = {
         "disclaimer": "Есть противопоказания. Необходима консультация специалиста.",
         "post_title": ["Лечение зубов", "детям во сне"],
         "post_badge": "СЕВОРАН ГАЗ",
+        "address": "г. Шымкент, ул. Кожанова, 2/5",
     },
 }
 MUSIC = True
@@ -520,10 +522,12 @@ def cta_block(canvas, t, tx, y, t0, show_arrow=True, show_note=True):
         nsz = fit_size(tx["note"], 40, W - 140, "Medium")
         paste(canvas, text_img(tx["note"], nsz, NAVY, "Medium"), W / 2, y + dy, a)
         y += 80
-    for line in (CLINIC_NAME, CLINIC_PHONE) if show_note else ():
+    for line, sz, wt in ((CLINIC_NAME, 56, "ExtraBold"), (tx.get("address", ""), 40, "Medium"),
+                         (CLINIC_PHONE, 48, "Bold")) if show_note else ():
         if line:
-            paste(canvas, text_img(line, 52, VIOLET_D, "Bold"), W / 2, y + dy, a)
-            y += 76
+            sz = fit_size(line, sz, W - 140, wt)
+            paste(canvas, text_img(line, sz, VIOLET_D if wt != "Medium" else NAVY, wt), W / 2, y + dy, a)
+            y += sz + 26
     if show_arrow:
         a2 = ease_out(prog(t, t0 + 0.8, 0.5))
         if a2 > 0:
@@ -544,10 +548,10 @@ def scene4(canvas, t, tx):
     cta_block(canvas, t, tx, 1200, T4 + 0.5)
 
 
-def disclaimer(canvas, tx, a=1.0, y=H - 70):
-    lines = wrap(tx["disclaimer"], 30, W - 120, "Medium")
+def disclaimer(canvas, tx, a=1.0, y=H - 70, size=30, cx=W / 2):
+    lines = wrap(tx["disclaimer"], size, W - 120, "Medium")
     for i, ln in enumerate(lines[::-1]):
-        paste(canvas, text_img(ln, 30, NAVY + (170,), "Medium"), W / 2, y - i * 40, a)
+        paste(canvas, text_img(ln, size, NAVY + (170,), "Medium"), cx, y - i * size * 1.33, a)
 
 
 def render_frame(t, lang):
@@ -590,9 +594,16 @@ def maket_story(lang):
         txt = f'{tx["price_label"]} {PRICE}' if tx["price_label"] == "от" else f'{PRICE} {tx["price_label"]}'
         paste(c, round_box(400, 90, 45, YELLOW + (255,)), 860, 940, angle=8)
         paste(c, text_img(txt, 44, NAVY, "ExtraBold"), 860, 936, angle=8)
-    benefit_cards(c, 99, tx, 1020, 0, 999, card_w=960, size=36, min_h=104, gap=18)
-    cta_block(c, 99, tx, 1700, 0, show_arrow=False, show_note=False)
-    disclaimer(c, tx, y=H - 50)
+    benefit_cards(c, 99, tx, 1005, 0, 999, card_w=960, size=36, min_h=100, gap=16)
+    cta_block(c, 99, tx, 1660, 0, show_arrow=False, show_note=False)
+    y = 1785
+    for line, sz, wt, col in ((CLINIC_NAME, 44, "ExtraBold", VIOLET_D), (tx["address"], 34, "Medium", NAVY),
+                              (CLINIC_PHONE, 38, "Bold", VIOLET_D)):
+        if line:
+            sz = fit_size(line, sz, W - 140, wt)
+            paste(c, text_img(line, sz, col, wt), W / 2, y)
+            y += sz + 12
+    disclaimer(c, tx, y=H - 28, size=24)
     return c.convert("RGB")
 
 
@@ -627,12 +638,15 @@ def maket_post(lang):
     # кнопка
     paste(c, round_box(440, 110, 55, VIOLET + (255,)), 70 + 220, 1110)
     paste(c, text_img(tx["button"], fit_size(tx["button"], 46, 380), WHITE, "ExtraBold"), 70 + 220, 1106)
-    yy = 1195
-    for line in ([f'{tx["price_label"]} {PRICE}' if tx["price_label"] == "от" else f'{PRICE} {tx["price_label"]}']
-                 if PRICE else []) + [x for x in (CLINIC_NAME, CLINIC_PHONE) if x]:
-        paste(c, text_img(line, 36, VIOLET_D, "Bold"), 290, yy)
-        yy += 48
-    disclaimer(c, tx, y=PH - 40)
+    yy = 1185
+    price = [(f'{tx["price_label"]} {PRICE}' if tx["price_label"] == "от" else f'{PRICE} {tx["price_label"]}',
+              36, "ExtraBold", VIOLET_D)] if PRICE else []
+    for line, sz, wt, col in price + [(CLINIC_NAME, 38, "ExtraBold", VIOLET_D), (tx["address"], 30, "Medium", NAVY),
+                                       (CLINIC_PHONE, 32, "Bold", VIOLET_D)]:
+        if line:
+            paste(c, text_img(line, sz, col, wt), 66, yy, center=False)
+            yy += sz + 10
+    disclaimer(c, tx, y=PH - 22, size=24)
     return c.convert("RGB")
 
 
