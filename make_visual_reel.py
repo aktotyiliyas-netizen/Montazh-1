@@ -3,10 +3,10 @@
 
 Берём иллюстрации из картинок (src/lookok/*.jpg), старый текст полностью убираем
 (кроп + плашки поверх подписей) и пишем новый на казахском с анимацией.
-1080x1920 (9:16), 30 fps, ~30 сек, музыка синтезируется.
+1080x1920 (9:16), 30 fps, ~22 сек, музыка синтезируется.
 
 Запуск:  python3 make_visual_reel.py               → out/visual_reel.mp4
-Превью:  python3 make_visual_reel.py preview 2 6 10 14 19 24 28
+Превью:  python3 make_visual_reel.py preview 3 7 11 16 20
 """
 import math
 import os
@@ -28,7 +28,7 @@ CLINIC_ADDRESS = "Шымкент қ., Қожанов к-сі, 2/5"
 CLINIC_PHONE = ""        # например "+7 700 000 00 00" — пусто = не показывать
 FOOTER = "ASYLBEK DENTAL  •  ШЫМКЕНТ"
 # Длительности слайдов, сек
-DURS = [4.5, 4.2, 4.2, 4.2, 4.2, 4.6, 4.3]
+DURS = [4.5, 4.2, 4.2, 4.6, 4.3]
 # ===================================================================
 
 W, H, FPS = 1080, 1920, 30
@@ -386,22 +386,6 @@ def slide1(c, t):
     bottom(c, t, ["СІЗДІҢ КҮЛКІҢІЗ —", "[БІЗДІҢ МІНДЕТІМІЗ]"], y0=1660, size=72, t0=2.0)
 
 
-def slide2(c, t):
-    lay = layer("2_tooth.jpg", (0, 245, 736, 1065), 1.3, feather=(50, 40, 50, 90),
-                covers=[(505, 425, 728, 488), (505, 608, 728, 671), (505, 806, 728, 869)])
-    s = 1.3
-
-    def labels(img, tt):
-        for i, (yc, txt) in enumerate([(456, "ПУЛЬПА"), (640, "ДЕНТИН"), (837, "ТҮБІР")]):
-            pill(img, (505 - 0) * s, (yc - 245) * s, 223 * s, 62 * s, txt, prog(tt, 1.1 + i * 0.22, 0.4))
-
-    tag(c, t, "[01]  •  ТІС ҚҰРЫЛЫМЫ")
-    title(c, t, ["ТІСТІҢ ІШІНДЕ", "[НЕ БАР?]"], 245, size=132)
-    subtitle(c, t, ["Сырттан көрінбейтінді дәрігер көреді"], 505, size=36)
-    show_layer(c, lay, W / 2, 1060, t, 0.3, extra=labels)
-    bottom(c, t, ["ДӘЛ [ДИАГНОСТИКА] —", "СӘТТІ ЕМНІҢ [НЕГІЗІ]"], y0=1665, size=70, t0=1.7)
-
-
 def slide3(c, t):
     s = 1.42
     lay = layer("4_layers.jpg", (0, 398, 736, 1030), s, feather=(0, 30, 40, 80),
@@ -415,7 +399,7 @@ def slide3(c, t):
             h = 64 if sub else 48
             pill(img, 552 * s, (yc - 398) * s, 176 * s, h * s, txt, prog(tt, 1.0 + i * 0.15, 0.4), sub)
 
-    tag(c, t, "[02]  •  ИМПЛАНТ ҚҰРЫЛЫМЫ")
+    tag(c, t, "[01]  •  ИМПЛАНТ ҚҰРЫЛЫМЫ")
     title(c, t, ["ИМПЛАНТ", "[ҚАЛАЙ ҚОЙЫЛАДЫ?]"], 245, size=126)
     subtitle(c, t, ["Әр бөлшегі табиғи тістің орнын басады"], 500, size=36)
     a = ease_out(prog(t, 0.5, 0.4))
@@ -425,35 +409,9 @@ def slide3(c, t):
     bottom(c, t, ["[ТАБИҒИ ТІСТЕЙ] КӨРІНЕДІ,", "[ТАБИҒИ ТІСТЕЙ] ШАЙНАЙДЫ"], y0=1660, size=66, t0=1.8)
 
 
-def slide4(c, t):
-    lay = layer("3_aligners.jpg", (30, 480, 588, 832), 1.82, feather=(40, 40, 120, 40))
-    tag(c, t, "[03]  •  ЕМДЕУ ЖОСПАРЫ")
-    title(c, t, ["ЕМДЕУ", "[КЕЗЕҢ-КЕЗЕҢІМЕН]"], 245, size=130)
-    subtitle(c, t, ["Әр қадамды алдын ала түсіндіреміз —", "сіз не болатынын білесіз"], 505, size=36)
-    show_layer(c, lay, W / 2 + 30, 930, t, 0.3)
-    d = ImageDraw.Draw(c)
-    for i in range(3):
-        st = 1.0 + i * 0.35
-        a = ease_out(prog(t, st, 0.3))
-        cx = 190 + i * 350
-        paste(c, rich(("[" if i == 2 else "") + f"{i + 1}-КЕЗЕҢ" + ("]" if i == 2 else ""),
-                      head(40, "Medium"), base=BLUE, spacing=3), cx, 1300, a)
-        x0, x1, y = cx - 140, cx + 140, 1360
-        if a > 0:
-            d.rounded_rectangle((x0, y - 7, x1, y + 7), 7, fill=(40, 56, 72, int(255 * a)))
-            fill = ease_in_out(prog(t, st + 0.1, 0.6)) * [0.35, 0.65, 1.0][i]
-            if fill > 0:
-                d.rounded_rectangle((x0, y - 7, x0 + (x1 - x0) * fill, y + 7), 7, fill=BLUE + (255,))
-                if i == 2:
-                    gx = x0 + (x1 - x0) * fill
-                    d.ellipse((gx - 13, y - 13, gx + 13, y + 13), fill=(170, 230, 255, 255))
-    d.line([(70, 1470), (W - 70, 1470)], fill=(60, 80, 100, 200), width=2)
-    bottom(c, t, ["[ӘР КЕЗЕҢ] —", "ДӘРІГЕР [БАҚЫЛАУЫНДА]"], y0=1600, size=78, t0=1.9)
-
-
 def slide5(c, t):
     lay = layer("5_clinic.jpg", (15, 362, 722, 762), 1.42, feather=(20, 20, 20, 20))
-    tag(c, t, "[04]  •  БІЗДІҢ КЛИНИКА")
+    tag(c, t, "[02]  •  БІЗДІҢ КЛИНИКА")
     title(c, t, ["ЗАМАНАУИ", "[КЛИНИКА]"], 245, size=138)
     subtitle(c, t, ["Шымкент қаласындағы " + CLINIC_NAME], 505, size=36)
     a = ease_out(prog(t, 0.4, 0.4))
@@ -475,7 +433,7 @@ def slide5(c, t):
 
 
 def slide6(c, t):
-    tag(c, t, "[05]  •  ҚЫЗМЕТТЕР")
+    tag(c, t, "[03]  •  ҚЫЗМЕТТЕР")
     title(c, t, ["БАРЛЫҒЫ", "[БІР ЖЕРДЕ]"], 245, size=138)
     subtitle(c, t, ["Диагностикадан протездеуге дейін"], 505, size=36)
     cards = [((30, 448, 245, 772), "ДИАГНОСТИКА", "Дәл тексеру"),
@@ -553,7 +511,7 @@ def slide7(c, t):
         paste(c, arr.resize((110, 110), Image.LANCZOS), W / 2, 1520 + b, a3)
 
 
-SLIDES = [slide1, slide2, slide3, slide4, slide5, slide6, slide7]
+SLIDES = [slide1, slide3, slide5, slide6, slide7]
 
 
 def render_slide(i, lt, t):
