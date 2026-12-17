@@ -29,6 +29,7 @@ CLINIC_PHONE = ""        # например "+7 700 000 00 00" — пусто = 
 FOOTER = "ASYLBEK DENTAL  •  ШЫМКЕНТ"
 # Длительности слайдов, сек
 DURS = [4.5, 4.2, 4.2, 4.6, 4.3]
+MUSIC_STYLE = "tech"     # "tech" — кинематографичная электроника, "house" — поп-хаус
 # ===================================================================
 
 W, H, FPS = 1080, 1920, 30
@@ -544,7 +545,114 @@ def render_frame(t):
 
 
 # ------------------------------ render -----------------------------
+def make_music_tech(path, sr=44100):
+    """Кинематографичная tech-электроника, 100 BPM, Dm–B♭–F–C: суб-бас восьмыми,
+    фильтрованное арпеджио, мягкие хэты и «бум» + обратный свип на каждой смене слайда."""
+    import wave
+    rng = np.random.default_rng(21)
+    n = int(DUR * sr)
+    tt = np.arange(n) / sr
+    L, R = np.zeros(n), np.zeros(n)
+    beat = 0.6
+    bar = beat * 4
+    roots = [73.42, 58.27, 87.31, 65.41]                       # D2 B♭1 F2 C2
+    chords = [[293.66, 349.23, 440.0], [233.08, 293.66, 349.23], [349.23, 440.0, 523.25], [261.63, 329.63, 392.0]]
+
+    def add(a0, sig, pan=0.0):
+        a0 = int(a0)
+        a1 = min(n, a0 + len(sig))
+        if 0 <= a0 < n:
+            L[a0:a1] += sig[:a1 - a0] * (1 - pan)
+            R[a0:a1] += sig[:a1 - a0] * (1 + pan)
+
+    def lowpass(x, k):
+        return np.convolve(x, np.ones(k) / k, "same")
+
+    # тёмный пэд-подложка
+    for k in range(int(DUR / bar) + 1):
+        a0 = int(k * bar * sr)
+        seg = np.arange(int(bar * sr)) / sr
+        env = np.minimum(1, seg / 0.6) * np.minimum(1, (bar - seg) / 0.4)
+        sig = np.zeros(len(seg))
+        for f in chords[k % 4]:
+            for det in (-0.003, 0.003):
+                sig += np.sin(2 * np.pi * f * (1 + det) * seg) * 0.018
+        add(a0, sig * env)
+
+    # суб-бас восьмыми с «качанием»
+    step = beat / 2
+    for i in range(int(DUR / step)):
+        t0 = i * step
+        f = roots[int(t0 // bar) % 4]
+        s = np.arange(int(step * sr)) / sr
+        env = np.minimum(1, s / 0.01) * np.exp(-s * 5)
+        sig = env * (np.sin(2 * np.pi * f * s) + 0.5 * np.sin(4 * np.pi * f * s) + 0.2 * np.sin(6 * np.pi * f * s))
+        add(t0 * sr, 0.22 * sig * (1.0 if i % 2 else 0.75))
+
+    # арпеджио шестнадцатыми, фильтр раскрывается к концу каждого слайда
+    s16 = beat / 4
+    pat = [0, 1, 2, 1, 0, 2, 1, 2]
+    for i in range(int(DUR / s16)):
+        t0 = i * s16
+        ch = chords[int(t0 // bar) % 4]
+        f = ch[pat[i % 8]] * (2 if (i // 8) % 2 else 1)
+        s = np.arange(int(0.22 * sr)) / sr
+        saw = 2 * ((f * s) % 1) - 1
+        si = max(k for k in range(len(STARTS)) if STARTS[k] <= t0)
+        open_ = (t0 - STARTS[si]) / DURS[si]
+        sig = lowpass(saw, int(24 - 18 * open_)) * np.exp(-s * 16)
+        add(t0 * sr, 0.06 * sig, 0.35 * (1 if i % 2 else -1))
+
+    # хэты (шестнадцатые, акцент на офбитах) и тики
+    for i in range(int(DUR / s16)):
+        t0 = i * s16
+        if t0 < STARTS[1]:
+            continue
+        s = np.arange(int(0.05 * sr)) / sr
+        h = rng.standard_normal(len(s))
+        h = (h - lowpass(h, 4)) * np.exp(-s * 90)
+        add(t0 * sr, (0.09 if i % 4 == 2 else 0.035) * h, 0.25)
+
+    # бочка + клэп с реверберацией
+    for b in range(int(DUR / beat) + 1):
+        t0 = b * beat
+        if t0 < STARTS[1] or t0 >= STARTS[-1] + 1.5:
+            continue
+        s = np.arange(int(0.4 * sr)) / sr
+        add(t0 * sr, 0.75 * np.exp(-s * 8) * np.sin(2 * np.pi * (42 * s + 3.2 * (1 - np.exp(-s * 22)))))
+        if b % 4 == 2:
+            s = np.arange(int(0.5 * sr)) / sr
+            cl = rng.standard_normal(len(s))
+            cl = (cl - lowpass(cl, 8)) * (np.exp(-s * 25) + 0.15 * np.exp(-s * 5))
+            add(t0 * sr, 0.25 * cl)
+
+    # переходы: обратный свип перед сменой слайда и «бум» на ней
+    for ts in STARTS[1:]:
+        s = np.arange(int(0.8 * sr)) / sr
+        sw = lowpass(rng.standard_normal(len(s)), 6) * (s / s[-1]) ** 3
+        add((ts - 0.8) * sr, 0.35 * sw)
+        s = np.arange(int(1.6 * sr)) / sr
+        boom = np.exp(-s * 3) * np.sin(2 * np.pi * (35 * s + 2.0 * (1 - np.exp(-s * 10))))
+        add(ts * sr, 0.9 * boom)
+    # финальный «дзинь»
+    s = np.arange(int(2.0 * sr)) / sr
+    add((STARTS[-1] + 0.6) * sr, 0.3 * np.exp(-s * 2.5) * (np.sin(2 * np.pi * 1174.7 * s) +
+                                                           0.5 * np.sin(2 * np.pi * 1760 * s)))
+    fade = int(1.5 * sr)
+    L[-fade:] *= np.linspace(1, 0, fade)
+    R[-fade:] *= np.linspace(1, 0, fade)
+    st = np.tanh(np.stack([L, R], 1) * 1.3)
+    st = st / (np.max(np.abs(st)) + 1e-9) * 0.85
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((st * 32767).astype(np.int16).tobytes())
+
+
 def make_audio(path):
+    if MUSIC_STYLE == "tech":
+        return make_music_tech(path)
     import make_implant_reel as m
     m.DUR = DUR
     m.CUTS = STARTS[:]          # склейки = начала слайдов; бит стартует со 2-го слайда
