@@ -1,0 +1,45 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:wght@600&family=Montserrat:wght@400&display=swap" rel="stylesheet">
+<style>html,body{margin:0}svg{display:block}</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+ <filter id="wood" x="0" y="0" width="100%" height="100%">
+  <feTurbulence type="fractalNoise" baseFrequency="0.16 0.004" numOctaves="4" seed="7"/>
+  <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1.6 0 0 0 -0.35"/>
+  <feComponentTransfer><feFuncA type="table" tableValues="0 .85"/></feComponentTransfer>
+ </filter>
+ <linearGradient id="woodbase" x1="0" x2="1"><stop offset="0" stop-color="#a5591f"/><stop offset=".5" stop-color="#8a4514"/><stop offset="1" stop-color="#6e3510"/></linearGradient>
+ <!-- three arches = crown / palace windows -->
+ <clipPath id="arches">
+  <path d="M-200 200 V-20 A60 60 0 0 1 -80 -20 V200 Z"/>
+  <path d="M-70 200 V-110 A70 70 0 0 1 70 -110 V200 Z"/>
+  <path d="M80 200 V-20 A60 60 0 0 1 200 -20 V200 Z"/>
+ </clipPath>
+ <g id="mark">
+  <g clip-path="url(#arches)">
+   <rect x="-210" y="-190" width="420" height="400" fill="url(#woodbase)"/>
+   <rect x="-210" y="-190" width="420" height="400" filter="url(#wood)" fill="#000"/>
+  </g>
+  <g fill="none" stroke="#fff" stroke-width="10" clip-path="url(#arches)">
+   <path d="M-170 210 V-20 A30 30 0 0 1 -110 -20 V200"/>
+   <path d="M-38 210 V-110 A38 38 0 0 1 38 -110 V200"/>
+   <path d="M110 210 V-20 A30 30 0 0 1 170 -20 V200"/>
+  </g>
+ </g>
+</defs></svg>
+
+<svg id="profile" width="1080" height="1080" viewBox="0 0 1080 1080" xmlns="http://www.w3.org/2000/svg">
+ <rect width="1080" height="1080" fill="#fefefe"/>
+ <use href="#mark" transform="translate(540 380) scale(.95)"/>
+ <text x="540" y="740" text-anchor="middle" font-family="Bodoni Moda" font-weight="600" font-size="128" letter-spacing="14" fill="#111">ROYAL</text>
+ <text x="545" y="815" text-anchor="middle" font-family="Montserrat" font-size="40" letter-spacing="22" fill="#222">MEBEL</text>
+</svg>
+
+<svg id="story" width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
+ <rect width="1080" height="1920" fill="#fefefe"/>
+ <use href="#mark" transform="translate(540 430) scale(1.1)"/>
+ <text x="540" y="840" text-anchor="middle" font-family="Bodoni Moda" font-weight="600" font-size="160" letter-spacing="18" fill="#111">ROYAL</text>
+ <text x="548" y="925" text-anchor="middle" font-family="Montserrat" font-size="46" letter-spacing="20" fill="#222">MEBEL · FURNITURE</text>
+ <defs><linearGradient id="fv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".12" stop-color="#fff"/><stop offset=".9" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><mask id="sm"><rect x="0" y="1100" width="1080" height="627" fill="url(#fv)"/></mask></defs>
+ <image mask="url(#sm)" href="sofa.png" x="0" y="1100" width="1080" height="627" style="mix-blend-mode:multiply"/>
+</svg>
+</body></html>
