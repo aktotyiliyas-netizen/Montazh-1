@@ -54,6 +54,8 @@ TEXTS = {
     },
 }
 
+SHOW_DISC = False   # предупреждение о противопоказаниях (убрано по просьбе заказчика)
+
 ROW_Y = [545, 643, 743, 842]   # центры пунктов в карточке
 
 
@@ -243,6 +245,8 @@ def name_addr(img, t, x, y, size=1.0, center=False):
 
 
 def disclaimer(img, t, x, y, size, center=False, max_w=1040):
+    if not SHOW_DISC:
+        return
     lay = layer(img.size)
     d = ImageDraw.Draw(lay)
     f = mfont(fit(t["disc"], lambda z: mfont(z, "Medium"), size * SS, max_w * SS), "Medium")

@@ -48,6 +48,8 @@ TEXTS = {
     },
 }
 
+SHOW_DISC = False   # предупреждение о противопоказаниях (убрано по просьбе заказчика)
+
 PILLS = [(130, 624, 525, 748), (555, 624, 950, 748)]   # белые плашки оригинала
 PILL_TEXT = [(245, 640, 515, 738), (668, 640, 940, 738)]
 
@@ -143,8 +145,10 @@ def draw_pills(img, t, dy):
 
 def draw_footer(img, t, y0, k=1.0):
     """Белая плашка внизу: адрес, название клиники, предупреждение."""
+    if not SHOW_DISC:
+        y0 += int(38 * k)   # плашка ниже на высоту строки, низ остаётся на месте
     W = img.width
-    x0, x1, h = 130, W - 130, int(150 * k)
+    x0, x1, h = 130, W - 130, int((150 if SHOW_DISC else 112) * k)
     sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
     ImageDraw.Draw(sh).rounded_rectangle((x0, y0 + 8, x1, y0 + h + 8), 40, fill=(20, 60, 75, 70))
     img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(14)))
@@ -158,8 +162,9 @@ def draw_footer(img, t, y0, k=1.0):
     aw = d.textlength(t["addr"], font=af)
     icon_pin(d, cx * SS - aw / 2 - 22 * k * SS, (y0 + 82 * k) * SS, 26 * k * SS, SCRIPT_COL, 4 * SS)
     d.text((cx * SS + 12 * k * SS, (y0 + 82 * k) * SS), t["addr"], font=af, fill=INK, anchor="mm")
-    df = mfont(fit(t["disc"], lambda s: mfont(s, "Medium"), int(22 * k) * SS, (x1 - x0 - 60) * SS), "Medium")
-    d.text((cx * SS, (y0 + 122 * k) * SS), t["disc"], font=df, fill=GRAY, anchor="mm")
+    if SHOW_DISC:
+        df = mfont(fit(t["disc"], lambda s: mfont(s, "Medium"), int(22 * k) * SS, (x1 - x0 - 60) * SS), "Medium")
+        d.text((cx * SS, (y0 + 122 * k) * SS), t["disc"], font=df, fill=GRAY, anchor="mm")
     put(img, lay)
 
 

@@ -51,6 +51,8 @@ TEXTS = {
     },
 }
 
+SHOW_DISC = False   # предупреждение о противопоказаниях (убрано по просьбе заказчика)
+
 SS = 3   # суперсэмплинг для гладких краёв
 
 
@@ -262,8 +264,9 @@ def make(lang, fmt="orig"):
         d.line((sx * S, (fy - 12) * S, sx * S, (fy + 12) * S), fill=(90, 90, 90), width=2 * S)
         d.text(((sx + 25) * S, (fy - 13) * S), tx["name"], font=fb, fill=(40, 120, 120))
         # дисклеймер мед. рекламы
-        f = mfont(round(15 * min(sc, 1.2)) * S, "Medium")
-        text_center(d, cx * S, (Hf - 20) * S, tx["disc"], f, (70, 70, 70))
+        if SHOW_DISC:
+            f = mfont(round(15 * min(sc, 1.2)) * S, "Medium")
+            text_center(d, cx * S, (Hf - 20) * S, tx["disc"], f, (70, 70, 70))
 
     img = overlay_draw(img, draw)
     x0c, y0c, x1c, y1c = L["card"]
