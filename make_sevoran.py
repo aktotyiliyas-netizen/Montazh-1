@@ -23,6 +23,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 # ============================ НАСТРОЙКИ ============================
+SHOW_DISC = False   # предупреждение о противопоказаниях (убрано по просьбе заказчика)
 CLINIC_NAME = "ASYLBEK DENTAL"   # пусто = не показывать
 CLINIC_PHONE = ""       # например "+7 700 000 00 00" — пусто = не показывать
 PRICE = ""              # например "45 000 ₸" — пусто = не показывать
@@ -609,6 +610,8 @@ def scene4(canvas, t, tx):
 
 
 def disclaimer(canvas, tx, a=1.0, y=H - 70, size=30, cx=W / 2, col=NAVY + (170,)):
+    if not SHOW_DISC:
+        return
     lines = wrap(tx["disclaimer"], size, W - 120, "Medium")
     for i, ln in enumerate(lines[::-1]):
         paste(canvas, text_img(ln, size, col, "Medium"), cx, y - i * size * 1.33, a)
