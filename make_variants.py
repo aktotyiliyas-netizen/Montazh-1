@@ -1301,11 +1301,13 @@ def render_music():
         S.remix_audio("kz", "sevoran_mix", music=fn, out_name=f"sevoran_mix_{style}")
 
 
-def render_formats():
+def render_formats(base="sevoran_mix", sizes=None):
+    """Вертикальное видео 9:16 → 4:5 / 1:1: по центру целиком, по бокам — размытая копия."""
+    sizes = sizes or {"4x5": (1080, 1350), "1x1": (1080, 1080)}
     for lang in TEXTS:
-        src = os.path.join(OUT_DIR, f"sevoran_mix_{lang}.mp4")
-        for name, (fw, fh) in {"4x5": (1080, 1350), "1x1": (1080, 1080)}.items():
-            out = os.path.join(OUT_DIR, f"sevoran_mix_{name}_{lang}.mp4")
+        src = os.path.join(OUT_DIR, f"{base}_{lang}.mp4")
+        for name, (fw, fh) in sizes.items():
+            out = os.path.join(OUT_DIR, f"{base}_{name}_{lang}.mp4")
             fc = (f"[0:v]scale={fw}:{fh}:force_original_aspect_ratio=increase,crop={fw}:{fh},boxblur=40:2,"
                   f"eq=brightness=-0.04:saturation=1.1[bg];[0:v]scale=-2:{fh}[fg];[bg][fg]overlay=(W-w)/2:0[v]")
             subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-filter_complex", fc, "-map", "[v]",
@@ -1346,6 +1348,8 @@ if __name__ == "__main__":
             render_smile(lg)
     if what in ("makets2", "all"):
         render_new_makets()
+    if what in ("calm_post", "all"):
+        render_formats("sevoran_calm", {"4x5": (1080, 1350)})
     if what in ("hooks", "all"):
         render_hooks()
     if what.startswith("preview_"):      # preview_short kz 1 3 6
