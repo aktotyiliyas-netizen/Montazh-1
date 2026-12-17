@@ -49,6 +49,7 @@ CTA_BUTTON = "ЖАЗЫЛУ"
 CTA_NOTE = "Орын саны шектеулі"
 
 MUSIC = True
+MUSIC_STYLE = "house"   # "house" — энергичная (120 BPM), "soft" — первая, спокойная
 # ===================================================================
 
 W, H, FPS = 1080, 1920, 30
@@ -350,7 +351,7 @@ def render_frame(shots, t):
 
 
 # ------------------------------ music ------------------------------
-def make_music(path, sr=44100):
+def make_music_soft(path, sr=44100):
     rng = np.random.default_rng(7)
     n = int(DUR * sr)
     tt = np.arange(n) / sr
@@ -404,6 +405,145 @@ def make_music(path, sr=44100):
         w.setsampwidth(2)
         w.setframerate(sr)
         w.writeframes((out * 32767).astype(np.int16).tobytes())
+
+
+
+def _write_wav(path, left, right, sr):
+    st = np.stack([left, right], 1)
+    st = st / (np.max(np.abs(st)) + 1e-9) * 0.8
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((st * 32767).astype(np.int16).tobytes())
+
+
+def make_music_house(path, sr=44100):
+    """Энергичный поп-хаус 120 BPM, Am–F–C–G: бочка, клэп, хэты, бас, пэд с «качанием», плак-мелодия."""
+    rng = np.random.default_rng(11)
+    n = int(DUR * sr)
+    tt = np.arange(n) / sr
+    L, R = np.zeros(n), np.zeros(n)
+    beat = 0.5
+    nb = int(DUR / beat) + 1
+    # аккорды по такту (2 сек): Am F C G
+    roots = [110.0, 87.31, 130.81, 98.0]
+    triads = [[220.0, 261.63, 329.63], [174.61, 220.0, 261.63], [261.63, 329.63, 392.0], [196.0, 246.94, 293.66]]
+    drop = CUTS[1]                       # полный бит после хука
+    outro = END_T                        # на финальной карточке бит мягче
+
+    def add(buf, a0, sig):
+        a1 = min(n, a0 + len(sig))
+        if a0 < n:
+            buf[a0:a1] += sig[:a1 - a0]
+
+    # sidechain-огибающая (пэд «качается» от бочки)
+    duck = np.ones(n)
+    for b in range(nb):
+        a0 = int(b * beat * sr)
+        s = np.arange(int(beat * sr)) / sr
+        add(duck, a0, -0.75 * np.exp(-s * 9))
+    duck = np.clip(duck, 0.2, 1)
+
+    # пэд (суперсо из расстроенных пил, сглаженных фильтром)
+    pad = np.zeros(n)
+    for k in range(int(DUR / 2) + 1):
+        a0, a1 = int(k * 2 * sr), min(n, int((k + 1) * 2 * sr))
+        if a0 >= n:
+            break
+        seg = tt[a0:a1] - tt[a0]
+        for f in triads[k % 4]:
+            for det in (-0.004, 0, 0.004):
+                ph = 2 * np.pi * f * (1 + det) * seg
+                pad[a0:a1] += (np.sin(ph) + 0.35 * np.sin(2 * ph) + 0.15 * np.sin(3 * ph)) * 0.02
+    pad = np.convolve(pad, np.ones(8) / 8, "same") * duck
+    L += pad
+    R += pad
+
+    for b in range(nb):
+        t0 = b * beat
+        a0 = int(t0 * sr)
+        if a0 >= n:
+            break
+        bar = int(t0 // 2) % 4
+        full = drop <= t0 < outro
+        # бочка
+        if full or b % 2 == 0:
+            s = np.arange(int(0.35 * sr)) / sr
+            k = 0.9 * np.exp(-s * 10) * np.sin(2 * np.pi * (48 * s + 120 / 25 * (1 - np.exp(-s * 25))))
+            add(L, a0, k)
+            add(R, a0, k)
+        # клэп на 2 и 4
+        if full and b % 2 == 1:
+            s = np.arange(int(0.2 * sr)) / sr
+            cl = rng.standard_normal(len(s)) * (np.exp(-s * 30) + 0.5 * np.exp(-np.abs(s - 0.012) * 300))
+            cl = cl - np.convolve(cl, np.ones(6) / 6, "same")
+            add(L, a0, 0.28 * cl)
+            add(R, a0, 0.28 * cl)
+        # открытый хэт на офбит
+        h0 = int((t0 + beat / 2) * sr)
+        s = np.arange(int(0.12 * sr)) / sr
+        hat = rng.standard_normal(len(s))
+        hat = (hat - np.convolve(hat, np.ones(3) / 3, "same")) * np.exp(-s * (25 if full else 45))
+        add(L, h0, 0.13 * hat)
+        add(R, h0, 0.09 * hat)
+        # бас на офбит
+        if full:
+            f = roots[bar]
+            s = np.arange(int(0.22 * sr)) / sr
+            env = np.minimum(1, s / 0.005) * np.exp(-s * 6)
+            bs = env * (np.sin(2 * np.pi * f * s) + 0.4 * np.sin(4 * np.pi * f * s))
+            add(L, h0, 0.42 * bs)
+            add(R, h0, 0.42 * bs)
+
+    # плак-мелодия шестнадцатыми по паттерну
+    pattern = [0, 2, 1, 2, 0, 2, 1, 3, 0, 2, 1, 2, 3, 2, 1, 2]
+    step = beat / 2
+    for i in range(int(DUR / step)):
+        t0 = i * step
+        bar = int(t0 // 2) % 4
+        tri = triads[bar]
+        idx = pattern[i % 16]
+        f = (tri + [tri[0] * 2])[idx] * 2
+        s = np.arange(int(0.3 * sr)) / sr
+        pl = np.exp(-s * 14) * (np.sin(2 * np.pi * f * s) + 0.25 * np.sin(6 * np.pi * f * s))
+        vol = 0.07 if t0 >= drop else 0.05
+        pan = 0.3 * (1 if i % 2 else -1)
+        add(L, int(t0 * sr), vol * (1 - pan) * pl)
+        add(R, int(t0 * sr), vol * (1 + pan) * pl)
+        # эхо на 3/16
+        e0 = int((t0 + step * 1.5) * sr)
+        add(L, e0, 0.35 * vol * (1 + pan) * pl)
+        add(R, e0, 0.35 * vol * (1 - pan) * pl)
+
+    # райзер перед дропом и «вжух» на склейках
+    a0, a1 = int(max(0, drop - 1.5) * sr), int(drop * sr)
+    s = np.linspace(0, 1, a1 - a0)
+    rs = rng.standard_normal(a1 - a0) * s ** 2 * 0.25
+    L[a0:a1] += rs
+    R[a0:a1] += rs
+    for ts in CUTS[1:]:
+        a0, a1 = max(0, int((ts - 0.3) * sr)), min(n, int((ts + 0.12) * sr))
+        s = np.linspace(0, 1, a1 - a0)
+        noise = np.convolve(rng.standard_normal(a1 - a0), np.ones(20) / 20, "same") * np.sin(np.pi * s) ** 2
+        L[a0:a1] += 0.45 * noise * (1 - s)
+        R[a0:a1] += 0.45 * noise * s
+    # «дзинь» на финальной кнопке
+    a0 = int((END_T + 0.6) * sr)
+    s = np.arange(min(n - a0, int(1.2 * sr))) / sr
+    d = 0.35 * np.exp(-s * 4) * (np.sin(2 * np.pi * 1568 * s) + 0.5 * np.sin(2 * np.pi * 2349 * s))
+    L[a0:a0 + len(s)] += d
+    R[a0:a0 + len(s)] += d
+    fade = int(1.2 * sr)
+    L[-fade:] *= np.linspace(1, 0, fade)
+    R[-fade:] *= np.linspace(1, 0, fade)
+    # мягкая компрессия
+    L, R = np.tanh(L * 1.4), np.tanh(R * 1.4)
+    _write_wav(path, L, R, sr)
+
+
+def make_music(path):
+    (make_music_house if MUSIC_STYLE == "house" else make_music_soft)(path)
 
 
 # ------------------------------ render -----------------------------
