@@ -64,7 +64,7 @@ for variant, ink in (('dark', '#111111'), ('white', '#ffffff')):
         f'<g transform="translate(220 210) scale(.95)">{MARK}</g><path d="{t1}" fill="{ink}"/><path d="{t2}" fill="{ink}"/>'))
 write('royal_icon', svg(480, 480, f'<g transform="translate(240 250)">{MARK}</g>'))
 # avatar (square, background)
-t1, _ = text_path('serif', 'ROYAL', 140, 16, 540, 760)
-t2, _ = text_path('sans', 'MEBEL', 42, 24, 540, 840)
+t1, _ = text_path('serif', 'ROYAL', 175, 18, 540, 790)
+t2, _ = text_path('sans', 'MEBEL', 52, 30, 552, 880)
 write('royal_avatar_1080', svg(1080, 1080,
-    f'<rect width="1080" height="1080" fill="#fefefe"/><g transform="translate(540 400) scale(.95)">{MARK}</g><path d="{t1}" fill="#111"/><path d="{t2}" fill="#111"/>'))
+    f'<rect width="1080" height="1080" fill="#fefefe"/><g transform="translate(540 385) scale(1.2)">{MARK}</g><path d="{t1}" fill="#111"/><path d="{t2}" fill="#111"/>'))
