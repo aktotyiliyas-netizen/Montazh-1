@@ -29,6 +29,7 @@ CLINIC_PHONE = ""        # например "+7 700 000 00 00" — пусто = 
 FOOTER = "ASYLBEK DENTAL  •  ШЫМКЕНТ"
 # Длительности слайдов, сек
 DURS = [4.5, 4.2, 4.2, 4.6, 4.3]
+SFX = True               # звуки на появление текста (вжух, клики, печать, поп)
 MUSIC_STYLE = "tech"     # "tech" — кинематографичная электроника, "house" — поп-хаус
 # ===================================================================
 
@@ -545,6 +546,86 @@ def render_frame(t):
 
 
 # ------------------------------ render -----------------------------
+# Звуки для титров: (слайд, время от начала слайда, тип)
+SFX_EVENTS = {
+    0: [(0.05, "tick"), (0.2, "grow"), (0.33, "grow"), (0.46, "grow"), (0.59, "grow"), (0.65, "scan"),
+        (0.8, "soft"), (1.2, "whoosh"), (1.5, "click"), (1.7, "click"), (1.9, "click"), (2.0, "grow"), (2.15, "grow")],
+    1: [(0.1, "type"), (0.2, "grow"), (0.33, "grow"), (0.5, "pop"), (0.6, "soft"), (0.8, "scan")] +
+       [(1.0 + i * 0.15, "blip") for i in range(6)] + [(1.8, "grow"), (1.95, "grow")],
+    2: [(0.1, "type"), (0.2, "grow"), (0.33, "grow"), (0.4, "pop"), (0.6, "soft"), (0.8, "scan"),
+        (1.0, "whoosh"), (1.15, "whoosh"), (1.2, "click"), (1.35, "click"), (1.5, "click"),
+        (1.9, "grow"), (2.05, "grow")],
+    3: [(0.1, "type"), (0.2, "grow"), (0.33, "grow"), (0.4, "pop"), (0.58, "pop"), (0.76, "pop"), (0.6, "soft"),
+        (1.4, "grow"), (1.8, "type"), (2.1, "bigpop")],
+    4: [(0.15, "grow"), (0.28, "grow"), (0.6, "bigpop"), (0.9, "whoosh"), (1.4, "click")],
+}
+
+
+def make_sfx(n, sr):
+    """Синтез звуков для титров (без чужих сэмплов)."""
+    rng = np.random.default_rng(5)
+    L, R = np.zeros(n), np.zeros(n)
+
+    def lp(x, k):
+        return np.convolve(x, np.ones(k) / k, "same")
+
+    def add(t0, sig, pan=0.0, vol=1.0):
+        a0 = int(t0 * sr)
+        a1 = min(n, a0 + len(sig))
+        if 0 <= a0 < n:
+            L[a0:a1] += vol * sig[:a1 - a0] * (1 - pan)
+            R[a0:a1] += vol * sig[:a1 - a0] * (1 + pan)
+
+    def sweep(f0, f1, dur, curve=1.0):
+        s = np.arange(int(dur * sr)) / sr
+        f = f0 + (f1 - f0) * (s / dur) ** curve
+        return np.sin(2 * np.pi * np.cumsum(f) / sr), s
+
+    def click():
+        s = np.arange(int(0.012 * sr)) / sr
+        return rng.standard_normal(len(s)) * np.exp(-s * 600) + np.sin(2 * np.pi * 2600 * s) * np.exp(-s * 400)
+
+    for si, evs in SFX_EVENTS.items():
+        for lt, kind in evs:
+            t0 = STARTS[si] + lt
+            pan = rng.uniform(-0.3, 0.3)
+            if kind == "grow":            # «прорастание»: резиновый свип вверх + шорох бумаги
+                tone, s = sweep(180, 520, 0.22, 0.7)
+                env = np.sin(np.pi * s / 0.22) ** 2
+                paper = lp(rng.standard_normal(len(s)), 3) - lp(rng.standard_normal(len(s)), 20)
+                add(t0, (0.5 * tone + 0.6 * paper) * env, pan, 0.22)
+            elif kind == "whoosh":
+                s = np.arange(int(0.4 * sr)) / sr
+                sig = lp(rng.standard_normal(len(s)), 10) * np.sin(np.pi * s / 0.4) ** 3
+                add(t0, sig * (1 - s / 0.4), -0.5, 0.5)
+                add(t0, sig * (s / 0.4), 0.5, 0.5)
+            elif kind == "soft":
+                s = np.arange(int(0.25 * sr)) / sr
+                sig = (lp(rng.standard_normal(len(s)), 4) - lp(rng.standard_normal(len(s)), 30)) * np.sin(np.pi * s / 0.25) ** 2
+                add(t0, sig, pan, 0.15)
+            elif kind in ("click", "tick"):
+                add(t0, click(), pan, 0.35 if kind == "click" else 0.25)
+            elif kind == "blip":          # UI-«мерцание»
+                tone, s = sweep(1300, 1750, 0.07)
+                add(t0, tone * np.minimum(1, s / 0.004) * np.exp(-s * 40), pan, 0.18)
+            elif kind in ("pop", "bigpop"):
+                d = 0.12 if kind == "pop" else 0.25
+                tone, s = sweep(700 if kind == "pop" else 500, 140 if kind == "pop" else 70, d, 0.4)
+                sig = tone * np.exp(-s * (30 if kind == "pop" else 14))
+                add(t0, sig, pan, 0.35 if kind == "pop" else 0.55)
+                add(t0, click(), pan, 0.2)
+            elif kind == "type":          # печатная машинка
+                for j in range(7):
+                    add(t0 + j * 0.045 + rng.uniform(0, 0.012), click(), rng.uniform(-0.2, 0.2), rng.uniform(0.15, 0.28))
+            elif kind == "scan":          # электронный сканер под световой полосой
+                tone, s = sweep(400, 1800, 1.3, 1.5)
+                env = np.sin(np.pi * s / 1.3) ** 2 * (0.6 + 0.4 * np.sin(2 * np.pi * 18 * s))
+                sig = tone * env
+                add(t0, sig * (1 - s / 1.3), -0.6, 0.05)
+                add(t0, sig * (s / 1.3), 0.6, 0.05)
+    return L, R
+
+
 def make_music_tech(path, sr=44100):
     """Кинематографичная tech-электроника, 100 BPM, Dm–B♭–F–C: суб-бас восьмыми,
     фильтрованное арпеджио, мягкие хэты и «бум» + обратный свип на каждой смене слайда."""
@@ -641,6 +722,9 @@ def make_music_tech(path, sr=44100):
     fade = int(1.5 * sr)
     L[-fade:] *= np.linspace(1, 0, fade)
     R[-fade:] *= np.linspace(1, 0, fade)
+    if SFX:                               # музыку чуть тише, звуки титров поверх
+        sl, sr_ = make_sfx(n, sr)
+        L, R = L * 0.75 + sl, R * 0.75 + sr_
     st = np.tanh(np.stack([L, R], 1) * 1.3)
     st = st / (np.max(np.abs(st)) + 1e-9) * 0.85
     with wave.open(path, "wb") as w:
