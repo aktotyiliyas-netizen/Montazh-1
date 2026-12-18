@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Braces CGI</title>
+<style>html,body{margin:0;background:#fff;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">
+{ "imports": {
+  "three": "./node_modules/three/build/three.module.js",
+  "three/addons/": "./node_modules/three/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ---------------------------------------------------------------- setup
+const params = new URLSearchParams(location.search);
+const W = +(params.get('w') || 1080), H = +(params.get('h') || 1920);
+const DURATION = 10;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 0.95;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(34, W / H, 0.1, 200);
+scene.add(camera);
+
+// ---------------------------------------------------------------- helpers
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const smooth = (a, b, t) => { const x = seg(t, a, b); return x * x * (3 - 2 * x); };
+const smoother = (a, b, t) => { const x = seg(t, a, b); return x * x * x * (x * (x * 6 - 15) + 10); };
+const easeOutBack = (x, s = 2.2) => 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2);
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const sp = (v, e) => Math.sign(v) * Math.pow(Math.abs(v), e);
+
+function canvasTex(size, draw, w = size, h = size) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; return tx;
+}
+
+// ---------------------------------------------------------------- studio environment (reflections)
+function buildEnvironment() {
+  const env = new THREE.Scene();
+  const sg = new THREE.SphereGeometry(30, 64, 32);
+  const cols = [];
+  const p = sg.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i) / 30;
+    let v;
+    if (y > 0) v = lerp(0.22, 0.55, Math.pow(y, 0.7));
+    else v = lerp(0.22, 0.03, Math.pow(-y, 0.45));
+    cols.push(v, v, v * 1.02);
+  }
+  sg.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  env.add(new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true })));
+  const panel = (w, h, pos, color) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+    m.position.copy(pos); m.lookAt(0, 0, 0); env.add(m);
+  };
+  panel(16, 7, new THREE.Vector3(0, 18, 6), new THREE.Color(5, 5, 5));          // overhead softbox
+  panel(7, 12, new THREE.Vector3(-15, 4, 12), new THREE.Color(7, 7, 7));        // key softbox
+  panel(2.2, 18, new THREE.Vector3(16, 2, 6), new THREE.Color(9, 9, 9.3));      // right strip
+  panel(12, 2.5, new THREE.Vector3(0, 6, -18), new THREE.Color(4, 4, 4));       // back rim
+  panel(1.3, 16, new THREE.Vector3(-14, 0, -10), new THREE.Color(5, 0.25, 0.32)); // red accent strip
+  panel(1.0, 10, new THREE.Vector3(12, -2, -14), new THREE.Color(3.5, 0.2, 0.25));
+  panel(18, 1.2, new THREE.Vector3(0, -6, 18), new THREE.Color(2.2, 2.2, 2.3)); // low front bounce
+  const pm = new THREE.PMREMGenerator(renderer);
+  const rt = pm.fromScene(env, 0.02);
+  return rt.texture;
+}
+scene.environment = buildEnvironment();
+
+// ---------------------------------------------------------------- background (camera-locked card)
+const bgTex = canvasTex(0, (g, w, h) => {
+  const lin = g.createLinearGradient(0, 0, 0, h);
+  lin.addColorStop(0, '#ffffff'); lin.addColorStop(0.45, '#f4f5f7'); lin.addColorStop(1, '#c9cdd4');
+  g.fillStyle = lin; g.fillRect(0, 0, w, h);
+  const glow = (x, y, r, c) => { const rg = g.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, c); rg.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = rg; g.fillRect(0, 0, w, h); };
+  glow(w * 0.5, h * 0.42, w * 0.75, 'rgba(255,255,255,0.95)');
+  glow(w * 0.02, h * 0.86, w * 0.75, 'rgba(206,32,52,0.16)');
+  glow(w * 1.0, h * 0.10, w * 0.6, 'rgba(206,32,52,0.10)');
+  // silver arc swoosh
+  g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = w * 0.012;
+  g.beginPath(); g.ellipse(w * 0.5, h * 0.98, w * 0.9, h * 0.16, 0, Math.PI * 1.05, Math.PI * 1.95); g.stroke();
+  g.strokeStyle = 'rgba(200,40,58,0.18)'; g.lineWidth = w * 0.004;
+  g.beginPath(); g.ellipse(w * 0.5, h * 1.0, w * 0.95, h * 0.19, 0, Math.PI * 1.07, Math.PI * 1.93); g.stroke();
+  // vignette
+  const v = g.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, h * 0.75);
+  v.addColorStop(0, 'rgba(120,125,135,0)'); v.addColorStop(1, 'rgba(120,125,135,0.28)');
+  g.fillStyle = v; g.fillRect(0, 0, w, h);
+}, 540, 960);
+{
+  const d = 150, hh = 2 * d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const bg = new THREE.Mesh(new THREE.PlaneGeometry(hh * camera.aspect, hh),
+    new THREE.MeshBasicMaterial({ map: bgTex, depthWrite: false, fog: false }));
+  bg.position.z = -d; bg.renderOrder = -10; camera.add(bg);
+}
+
+// ---------------------------------------------------------------- materials
+const enamel = new THREE.MeshPhysicalMaterial({
+  color: 0xffffff, vertexColors: true, roughness: 0.2, metalness: 0,
+  clearcoat: 1, clearcoatRoughness: 0.06, sheen: 0.35, sheenColor: new THREE.Color(0xdfe9ff), sheenRoughness: 0.4,
+  envMapIntensity: 1.6, ior: 1.62, specularIntensity: 1,
+});
+const gumMat = new THREE.MeshPhysicalMaterial({
+  color: new THREE.Color().setRGB(0.9, 0.6, 0.63, THREE.SRGBColorSpace), roughness: 0.38,
+  clearcoat: 0.8, clearcoatRoughness: 0.15, sheen: 0.6, sheenColor: new THREE.Color(1, 0.8, 0.82), envMapIntensity: 0.7,
+});
+const chrome = new THREE.MeshStandardMaterial({ color: 0xeef0f5, metalness: 1, roughness: 0.12, envMapIntensity: 1.5 });
+const wireMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.06, envMapIntensity: 1.6 });
+const ligMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color().setRGB(0.78, 0.04, 0.12, THREE.SRGBColorSpace), roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 0.9 });
+
+// ---------------------------------------------------------------- tooth geometry
+function toothGeo(type, w, d, h) {
+  const g = new THREE.SphereGeometry(1, 80, 64);
+  const p = g.attributes.position, cols = [];
+  const c = new THREE.Color();
+  const incisor = type === 'ci' || type === 'li';
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const t = (y + 1) / 2; // 0 = gum end, 1 = biting end
+    const back = type === 'm' || type === 'p';
+    let X = sp(x, 0.72), Z = sp(z, back ? 0.7 : 0.82), Y = sp(y, back ? 0.5 : 0.42);
+    let fx = 1 - 0.2 * Math.pow(1 - t, 2.4), fz = 1 - 0.12 * Math.pow(1 - t, 2.4);
+    if (incisor) fz *= 1 - 0.58 * Math.pow(t, 1.7);
+    if (type === 'c') { fz *= 1 - 0.38 * Math.pow(t, 1.6); fx *= 1 - 0.42 * smooth(0.55, 1, t); }
+    if (type === 'p') fx *= 1 - 0.12 * smooth(0.7, 1, t);
+    X *= w / 2 * fx; Z *= d / 2 * fz; Y *= h / 2;
+    if (type === 'c' && y > 0) Y += h * 0.13 * Math.max(0, 1 - Math.abs(X) / (w * 0.42)) * smooth(0.45, 1, t);
+    if (back && t > 0.8) Y -= h * 0.06 * Math.exp(-Math.pow(X / (0.16 * w), 2)) * smooth(0.82, 1, t);
+    // subtle labial convexity / developmental ridges for incisors
+    if (incisor && z > 0) Z += d * 0.025 * Math.cos(X / w * Math.PI * 3) * smooth(0.3, 0.9, t) * z;
+    p.setXYZ(i, X, Y, Z);
+    // colour: warm ivory at the neck, bright white body, faint translucent blue edge
+    let r = lerp(0.9, 0.995, smooth(0.0, 0.55, t)), gg = lerp(0.86, 0.993, smooth(0.0, 0.55, t)), b = lerp(0.76, 0.985, smooth(0.0, 0.55, t));
+    if (incisor) { const e = smooth(0.86, 1, t) * 0.55; r = lerp(r, 0.86, e); gg = lerp(gg, 0.91, e); b = lerp(b, 0.97, e); }
+    c.setRGB(r, gg, b, THREE.SRGBColorSpace); cols.push(c.r, c.g, c.b);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  g.computeVertexNormals();
+  return g;
+}
+function labialZ(geo, yTarget, w) {
+  const p = geo.attributes.position; let best = 0;
+  for (let i = 0; i < p.count; i++) {
+    if (Math.abs(p.getX(i)) < w * 0.1 && Math.abs(p.getY(i) - yTarget) < 0.07) best = Math.max(best, p.getZ(i));
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------- bracket geometry
+function bracketGeo() {
+  const parts = [];
+  const add = (geo, x, y, z) => { geo.translate(x, y, z); parts.push(geo); };
+  add(new RoundedBoxGeometry(0.44, 0.40, 0.05, 3, 0.02), 0, 0, 0.025);              // mesh pad
+  add(new RoundedBoxGeometry(0.34, 0.30, 0.06, 3, 0.02), 0, 0, 0.07);               // base
+  add(new RoundedBoxGeometry(0.28, 0.10, 0.16, 3, 0.025), 0, 0.085, 0.13);          // upper slot wall
+  add(new RoundedBoxGeometry(0.28, 0.10, 0.16, 3, 0.025), 0, -0.085, 0.13);         // lower slot wall
+  for (const sx of [-1, 1]) for (const sy of [-1, 1])
+    add(new RoundedBoxGeometry(0.10, 0.09, 0.13, 3, 0.03), sx * 0.11, sy * 0.175, 0.15); // tie wings
+  add(new RoundedBoxGeometry(0.06, 0.06, 0.04, 2, 0.015), -0.1, 0.13, 0.225);        // ID dot
+  return mergeGeometries(parts);
+}
+function tubeGeo() {
+  const parts = [];
+  const a = new RoundedBoxGeometry(0.5, 0.3, 0.06, 3, 0.02); a.translate(0, 0, 0.03); parts.push(a);
+  const b = new RoundedBoxGeometry(0.46, 0.2, 0.17, 3, 0.07); b.translate(0, 0, 0.13); parts.push(b);
+  const hook = new RoundedBoxGeometry(0.06, 0.16, 0.06, 2, 0.025); hook.translate(-0.17, -0.17, 0.2); parts.push(hook);
+  return mergeGeometries(parts);
+}
+const BRACKET = bracketGeo(), TUBE = tubeGeo();
+const LIG = new THREE.TorusGeometry(0.15, 0.032, 16, 48);
+
+// ---------------------------------------------------------------- arches
+const R = rng(7);
+const TYPES = ['ci', 'li', 'c', 'p', 'p', 'm', 'm'];
+const DIMS = {
+  upper: [[0.86, 0.66, 1.22], [0.68, 0.6, 1.05], [0.78, 0.8, 1.18], [0.7, 0.86, 0.94], [0.68, 0.86, 0.9], [1.0, 1.0, 0.86], [0.94, 0.96, 0.8]],
+  lower: [[0.56, 0.56, 1.0], [0.61, 0.58, 1.0], [0.7, 0.76, 1.08], [0.7, 0.8, 0.92], [0.72, 0.82, 0.9], [1.06, 0.98, 0.86], [1.0, 0.95, 0.8]],
+};
+// crooked set-up: [rotY, tipZ, torqueX, outward, vertical]
+const CROOK = {
+  upper: { L: [[0.22, 0.06, 0, 0.1, 0], [-0.42, 0.12, 0.06, -0.2, 0.05], [0.1, -0.08, -0.06, 0.26, 0.16], [0.18, 0.05, 0, -0.06, 0], [-0.1, 0, 0, 0.05, -0.04], [0.05, 0, 0, 0, 0], [0, 0, 0, 0, 0]],
+           R: [[-0.3, -0.08, 0.04, 0.16, -0.03], [0.36, -0.1, 0, -0.14, 0.02], [-0.16, 0.1, -0.04, 0.22, 0.13], [-0.2, -0.06, 0, -0.05, 0.03], [0.12, 0.03, 0, 0.04, 0], [-0.05, 0, 0, 0, 0], [0, 0, 0, 0, 0]] },
+  lower: { L: [[0.38, -0.1, 0.05, -0.12, 0.04], [-0.3, 0.12, 0, 0.16, -0.03], [0.22, 0.06, 0, -0.1, 0.05], [-0.14, 0, 0, 0.06, 0], [0.1, 0, 0, -0.03, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]],
+           R: [[-0.26, 0.08, 0, 0.14, -0.02], [0.42, -0.12, 0.04, -0.16, 0.04], [-0.2, -0.07, 0, 0.12, -0.04], [0.16, 0.04, 0, -0.06, 0], [-0.08, 0, 0, 0.03, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]] },
+};
+
+const jaw = new THREE.Group();
+scene.add(jaw);
+const arches = [];
+
+function buildArch(kind) {
+  const upper = kind === 'upper';
+  const A = upper ? 2.55 : 2.25, B = upper ? 4.3 : 3.95;
+  const group = new THREE.Group();
+  group.position.set(0, upper ? 0.42 : -1.78, upper ? -2.0 : -2.08);
+  jaw.add(group);
+  // arc-length table of the half ellipse x = A sinθ, z = B cosθ
+  const N = 2000, tab = [0];
+  for (let i = 1; i <= N; i++) {
+    const a0 = (i - 1) / N * 2.2, a1 = i / N * 2.2;
+    tab.push(tab[i - 1] + Math.hypot(A * (Math.sin(a1) - Math.sin(a0)), B * (Math.cos(a1) - Math.cos(a0))));
+  }
+  const thetaAt = (s) => { let i = 0; while (i < N && tab[i] < s) i++; return i / N * 2.2; };
+  const teeth = [], gumPts = { L: [], R: [] };
+  for (const side of ['L', 'R']) {
+    let s = 0.02;
+    for (let k = 0; k < 7; k++) {
+      const [w, d, h] = DIMS[kind][k], type = TYPES[k];
+      const th = thetaAt(s + w / 2) * (side === 'R' ? 1 : -1);
+      s += w + 0.035;
+      const pivot = new THREE.Group();
+      pivot.position.set(A * Math.sin(th), 0, B * Math.cos(th));
+      const nx = B * Math.sin(th), nz = A * Math.cos(th);
+      pivot.rotation.y = Math.atan2(nx, nz);
+      group.add(pivot);
+      const mis = new THREE.Group(); pivot.add(mis);
+      const flip = new THREE.Group(); if (upper) flip.rotation.z = Math.PI; mis.add(flip);
+      const geo = toothGeo(type, w, d, h);
+      const mesh = new THREE.Mesh(geo, enamel);
+      mesh.position.y = h / 2 - 0.12; flip.add(mesh);
+      // bracket on the labial face, ~45% up the visible crown
+      const yb = (h - 0.12) * 0.46, yLocal = yb - (h / 2 - 0.12);
+      const zb = labialZ(geo, yLocal, w);
+      const bs = Math.min(1, w * 0.72 / 0.44) * (upper ? 1 : 0.95);
+      const isTube = k >= 5;
+      const br = new THREE.Mesh(isTube ? TUBE : BRACKET, chrome);
+      const brAnchor = new THREE.Group();
+      brAnchor.position.set(0, yb, zb - 0.01);
+      if (upper) brAnchor.position.y = yb; // flip handled below
+      // anchor lives in `mis` space so the bracket stays upright (not flipped)
+      brAnchor.position.set(0, upper ? -yb : yb, zb - 0.01);
+      // tilt with the labial surface (incisors lean)
+      brAnchor.rotation.x = (type === 'ci' || type === 'li') ? (upper ? 0.2 : -0.2) : (upper ? 0.08 : -0.08);
+      mis.add(brAnchor);
+      const brPop = new THREE.Group(); brAnchor.add(brPop);
+      br.scale.setScalar(bs); brPop.add(br);
+      const slot = new THREE.Object3D(); slot.position.set(0, 0, 0.135 * bs); brPop.add(slot);
+      let lig = null;
+      if (!isTube) { lig = new THREE.Mesh(LIG, ligMat); lig.position.z = 0.15 * bs; lig.scale.setScalar(bs); brPop.add(lig); }
+      const cr = CROOK[kind][side][k];
+      teeth.push({ pivot, mis, brPop, slot, lig, side, k, crook: cr, bs, isTube, w });
+      gumPts[side].push(new THREE.Vector3(pivot.position.x, 0, pivot.position.z));
+    }
+  }
+  // gums: soft rounded band following the arch
+  const ordered = [...gumPts.L].reverse().concat(gumPts.R);
+  const pts = ordered.map(v => {
+    const n = new THREE.Vector3(v.x / (A * A), 0, v.z / (B * B)).normalize();
+    return new THREE.Vector3(v.x - n.x * 0.14, upper ? 0.24 : -0.24, v.z - n.z * 0.14);
+  });
+  const ext = (a, b) => a.clone().add(a.clone().sub(b).setLength(0.25));
+  pts.unshift(ext(pts[0], pts[1])); pts.push(ext(pts[pts.length - 1], pts[pts.length - 2]));
+  const gcurve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+  const gg = new THREE.TubeGeometry(gcurve, 260, 0.38, 40, false);
+  // flatten the cross-section vertically a bit and round the ends
+  const gp = gg.attributes.position;
+  for (let i = 0; i < gp.count; i++) {
+    const yy = gp.getY(i), base = upper ? 0.24 : -0.24;
+    gp.setY(i, base + (yy - base) * 1.15);
+  }
+  gg.computeVertexNormals();
+  const gum = new THREE.Mesh(gg, gumMat); group.add(gum);
+  for (const e of [pts[0], pts[pts.length - 1]]) {
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.38, 32, 24), gumMat);
+    cap.position.copy(e); cap.scale.y = 1.15; group.add(cap);
+  }
+  const wire = new THREE.Mesh(new THREE.BufferGeometry(), wireMat); group.add(wire);
+  const arch = { kind, group, teeth, wire, wireCurve: null };
+  arches.push(arch);
+  return arch;
+}
+buildArch('upper');
+buildArch('lower');
+
+// order of bracket placement: from the midline outwards, alternating sides & arches
+const placement = [];
+for (let k = 0; k < 7; k++) for (const a of arches) for (const side of ['R', 'L']) placement.push(a.teeth.find(t => t.k === k && t.side === side));
+const BR_START = 1.55, BR_STEP = 0.085;
+placement.forEach((t, i) => { t.tIn = BR_START + i * BR_STEP; });
+// ligature pop-in order (after wire)
+const LIG_START = 5.15;
+placement.filter(t => t.lig).forEach((t, i) => { t.tLig = LIG_START + i * 0.035; });
+
+// ---------------------------------------------------------------- lights
+scene.add(new THREE.HemisphereLight(0xffffff, 0xd8dbe2, 0.5));
+const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(-4, 7, 9); scene.add(key);
+const fill = new THREE.DirectionalLight(0xf1f4ff, 0.9); fill.position.set(6, 1, 7); scene.add(fill);
+const rim = new THREE.DirectionalLight(0xff4a5e, 1.4); rim.position.set(-6, 3, -8); scene.add(rim);
+const rim2 = new THREE.DirectionalLight(0xffffff, 1.2); rim2.position.set(7, 5, -6); scene.add(rim2);
+const sweep = new THREE.PointLight(0xffffff, 0, 12, 1.6); scene.add(sweep);
+
+// ---------------------------------------------------------------- sparkles & particles
+const starTex = canvasTex(256, (g, w) => {
+  const c = w / 2;
+  let rg = g.createRadialGradient(c, c, 0, c, c, c);
+  rg.addColorStop(0, 'rgba(255,255,255,1)'); rg.addColorStop(0.08, 'rgba(255,255,255,0.9)');
+  rg.addColorStop(0.25, 'rgba(255,245,245,0.25)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, w, w);
+  const ray = (ang, len, wid) => {
+    g.save(); g.translate(c, c); g.rotate(ang);
+    const lg = g.createLinearGradient(-len, 0, len, 0);
+    lg.addColorStop(0, 'rgba(255,255,255,0)'); lg.addColorStop(0.5, 'rgba(255,255,255,1)'); lg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = lg; g.beginPath(); g.moveTo(-len, 0); g.lineTo(0, -wid); g.lineTo(len, 0); g.lineTo(0, wid); g.closePath(); g.fill(); g.restore();
+  };
+  ray(0, c, 5); ray(Math.PI / 2, c, 5); ray(Math.PI / 4, c * 0.5, 3); ray(-Math.PI / 4, c * 0.5, 3);
+});
+const dotTex = canvasTex(64, (g, w) => {
+  const rg = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+  rg.addColorStop(0, 'rgba(255,255,255,1)'); rg.addColorStop(0.4, 'rgba(255,255,255,0.5)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, w, w);
+});
+function makeStar() {
+  const m = new THREE.SpriteMaterial({ map: starTex, color: new THREE.Color(3, 3, 3), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false });
+  const s = new THREE.Sprite(m); s.visible = false; scene.add(s); return s;
+}
+for (const a of arches) for (const t of a.teeth) t.star = makeStar();
+const tipStars = arches.map(() => makeStar());
+const heroStars = [makeStar(), makeStar(), makeStar()];
+
+// floating dust / bokeh
+const PN = 90, pr = rng(11), pBase = [], pCols = [];
+for (let i = 0; i < PN; i++) {
+  pBase.push([lerp(-6, 6, pr()), lerp(-9, 9, pr()), lerp(-8, 5, pr()), pr() * 6.28, lerp(0.05, 0.16, pr())]);
+  const red = pr() < 0.18; pCols.push(red ? 1 : 1, red ? 0.35 : 1, red ? 0.42 : 1);
+}
+const pGeo = new THREE.BufferGeometry();
+pGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(PN * 3), 3));
+pGeo.setAttribute('color', new THREE.Float32BufferAttribute(pCols, 3));
+const points = new THREE.Points(pGeo, new THREE.PointsMaterial({ map: dotTex, size: 0.14, vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
+scene.add(points);
+
+// soft contact shadow
+const shadowTex = canvasTex(128, (g, w) => {
+  const rg = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+  rg.addColorStop(0, 'rgba(60,64,75,0.55)'); rg.addColorStop(0.5, 'rgba(60,64,75,0.18)'); rg.addColorStop(1, 'rgba(60,64,75,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, w, w);
+});
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(9, 6), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, toneMapped: false }));
+shadow.rotation.x = -Math.PI / 2; shadow.position.y = -4.2; scene.add(shadow);
+
+// ---------------------------------------------------------------- post-processing
+const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 });
+const composer = new EffectComposer(renderer, rt);
+composer.setPixelRatio(1); composer.setSize(W, H);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(W / 2, H / 2), 0.22, 0.4, 2.2);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// ---------------------------------------------------------------- animation
+const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), camPos = new THREE.Vector3(), camTgt = new THREE.Vector3();
+
+function rebuildWire(arch, progress) {
+  const order = arch.teeth.filter(t => t.side === 'L').sort((a, b) => b.k - a.k).concat(arch.teeth.filter(t => t.side === 'R').sort((a, b) => a.k - b.k));
+  const pts = order.map(t => arch.group.worldToLocal(t.slot.getWorldPosition(new THREE.Vector3())));
+  const ext = (a, b) => a.clone().add(a.clone().sub(b).setLength(0.28));
+  pts.unshift(ext(pts[0], pts[1])); pts.push(ext(pts[pts.length - 1], pts[pts.length - 2]));
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+  const SEG = 480, RAD = 12;
+  const g = new THREE.TubeGeometry(curve, SEG, 0.032, RAD, false);
+  const segs = Math.floor(progress * SEG);
+  g.setDrawRange(0, segs * RAD * 6);
+  arch.wire.geometry.dispose(); arch.wire.geometry = g;
+  arch.wire.visible = segs > 0;
+  arch.wireCurve = curve;
+}
+
+function setStar(s, pos, scale, rot = 0) {
+  if (scale <= 0.002) { s.visible = false; return; }
+  s.visible = true; s.position.copy(pos); s.scale.setScalar(scale); s.material.rotation = rot;
+}
+
+function update(t) {
+  // --- jaw motion: slow hero rotation, settle, float
+  const rotY = lerp(-1.55, 0.22, smoother(0, 4.4, t)) + lerp(0, -0.34, smoother(4.4, 8.0, t)) + lerp(0, 0.12, smoother(8.0, 10, t));
+  jaw.rotation.set(0.12 - 0.06 * smooth(0, 5, t) + 0.015 * Math.sin(t * 1.1), rotY, 0.02 * Math.sin(t * 0.8));
+  jaw.position.y = 0.1 * Math.sin(t * 1.25);
+  shadow.material.opacity = 0.85 - 0.12 * Math.sin(t * 1.25);
+  shadow.scale.setScalar(1 - 0.04 * Math.sin(t * 1.25));
+
+  // --- alignment
+  const misK = 1 - smoother(6.0, 8.1, t);
+  for (const a of arches) for (const th of a.teeth) {
+    const [ry, rz, rx, out, vy] = th.crook;
+    th.mis.rotation.set(rx * misK, ry * misK, rz * misK);
+    th.mis.position.set(0, vy * misK, out * misK);
+    // bracket pop-in
+    const pIn = seg(t, th.tIn, th.tIn + 0.38);
+    const s = pIn <= 0 ? 0 : easeOutBack(pIn, 1.9);
+    th.brPop.scale.setScalar(Math.max(0.0001, s));
+    th.brPop.position.z = lerp(0.55, 0, smoother(0, 1, pIn));
+    th.brPop.rotation.z = lerp(0.9, 0, smoother(0, 1, pIn));
+    th.brPop.visible = pIn > 0;
+    if (th.lig) {
+      const pl = seg(t, th.tLig, th.tLig + 0.3);
+      th.lig.visible = pl > 0; th.lig.scale.setScalar(Math.max(0.0001, th.bs * easeOutBack(pl, 2.4)));
+    }
+  }
+  jaw.updateMatrixWorld(true);
+
+  // --- wires
+  const wp = [smoother(3.95, 5.05, t), smoother(4.2, 5.3, t)];
+  arches.forEach((a, i) => {
+    rebuildWire(a, wp[i]);
+    const p = wp[i];
+    if (p > 0 && p < 1) {
+      a.group.localToWorld(tmpV.copy(a.wireCurve.getPointAt(p)));
+      setStar(tipStars[i], tmpV, 0.9 + 0.15 * Math.sin(t * 40), t * 3);
+    } else setStar(tipStars[i], tmpV, 0);
+  });
+
+  // --- camera
+  const cA = new THREE.Vector3(Math.sin(t * 0.35) * 0.4, lerp(1.2, 0.3, smoother(0, 7.5, t)), lerp(21, 16, smoother(0, 7.6, t)));
+  const tA = new THREE.Vector3(0, -0.75, 0);
+  const cB = new THREE.Vector3(2.3, -0.4, 7.9), tB = new THREE.Vector3(0.85, -0.7, 1.4);
+  const ck = smoother(7.3, 10.0, t);
+  camPos.lerpVectors(cA, cB, ck); camTgt.lerpVectors(tA, tB, ck);
+  camera.position.copy(camPos); camera.lookAt(camTgt);
+  camera.updateMatrixWorld();
+
+  // --- sparkle: light sweep across the arches
+  const sw = seg(t, 5.35, 7.3);
+  const lx = lerp(-6, 6, smooth(0, 1, sw));
+  sweep.position.set(lx, 0.2, 6.5);
+  sweep.intensity = 90 * Math.sin(Math.PI * sw);
+  const camDir = tmpV2;
+  for (const a of arches) for (const th of a.teeth) {
+    th.slot.getWorldPosition(tmpV);
+    // brackets must face the camera
+    const n = new THREE.Vector3(0, 0, 1).transformDirection(th.slot.matrixWorld);
+    camDir.copy(camera.position).sub(tmpV).normalize();
+    const facing = smooth(0.25, 0.7, n.dot(camDir));
+    let sc = 0;
+    // flash when bracket lands
+    const f = seg(t, th.tIn + 0.12, th.tIn + 0.55);
+    if (f > 0 && f < 1) sc = Math.max(sc, 0.75 * Math.sin(Math.PI * f));
+    // sweep glint
+    if (sw > 0 && sw < 1) sc = Math.max(sc, 1.15 * Math.exp(-Math.pow((tmpV.x - lx) / 0.55, 2)) * Math.sin(Math.PI * sw));
+    // gentle twinkles while aligning
+    const tw = Math.sin(t * 5.3 + th.k * 1.7 + (th.side === 'L' ? 2 : 0) + (a.kind === 'upper' ? 0 : 1.1));
+    if (t > 7.0 && t < 8.6 && tw > 0.93) sc = Math.max(sc, (tw - 0.93) / 0.07 * 0.55);
+    tmpV.add(n.multiplyScalar(0.12));
+    setStar(th.star, tmpV, sc * facing, t * 1.4 + th.k);
+  }
+  // hero glints in the close-up
+  const heroes = [arches[0].teeth.find(x => x.side === 'R' && x.k === 1), arches[0].teeth.find(x => x.side === 'R' && x.k === 2), arches[1].teeth.find(x => x.side === 'R' && x.k === 2)];
+  const heroT = [8.75, 9.25, 9.6];
+  heroes.forEach((th, i) => {
+    const h = seg(t, heroT[i], heroT[i] + 0.55);
+    th.slot.getWorldPosition(tmpV);
+    tmpV.add(new THREE.Vector3(0.06, 0.08, 0.15).applyQuaternion(th.slot.getWorldQuaternion(new THREE.Quaternion())));
+    setStar(heroStars[i], tmpV, h > 0 && h < 1 ? 1.0 * Math.sin(Math.PI * h) : 0, t * 1.2 + i);
+  });
+
+  // --- particles
+  const pa = pGeo.attributes.position;
+  for (let i = 0; i < PN; i++) {
+    const [x, y, z, ph] = pBase[i];
+    let yy = y + t * 0.22; yy = ((yy + 9) % 18 + 18) % 18 - 9;
+    pa.setXYZ(i, x + 0.25 * Math.sin(t * 0.6 + ph), yy, z + 0.2 * Math.cos(t * 0.5 + ph));
+  }
+  pa.needsUpdate = true;
+}
+
+window.renderAt = (t) => { update(t); composer.render(); return true; };
+window.DURATION = DURATION;
+renderer.compile(scene, camera);
+window.renderAt(0);
+window.ready = true;
+</script>
+</body>
+</html>

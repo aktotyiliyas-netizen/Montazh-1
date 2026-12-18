@@ -22,3 +22,12 @@ python3 edit_hook.py исходник.MOV preview 3.0 8.5
 ```
 
 Тексты субтитров и цены лежат в блоке «НАСТРОЙКИ» в `edit_hook.py`.
+
+## 3D CGI: брекеты (без текста)
+
+`out/braces_cgi.mp4` — 1080×1920 (9:16), 10 сек, 30 fps, без звука и текста. Three.js-сцена `cgi/scene.html`: вращение челюсти → брекеты появляются по одному → дуга натягивается → блики хрома → зубы выравниваются → наезд камеры крупным планом.
+
+```
+cd cgi && npm install && node render.mjs                       # → out/braces_cgi.mp4
+node render.mjs --w 540 --h 960 --stills 1,4.5,9.9             # быстрые превью в cgi/frames/
+```
