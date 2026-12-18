@@ -218,37 +218,112 @@ def intro(t):
     return c
 
 
+SUB_FONT = os.path.join(ROOT, "fonts", "MontserratAlternates-ExtraBold.ttf")
+SUB_SIZE = 78
+
+
+def sub_word(text, gold=False):
+    """Слово субтитров: белое (или золотое) с тонкой тёмной обводкой и мягкой тенью."""
+    k = ("subw", text, gold)
+    if k in E._cache:
+        return E._cache[k]
+    from PIL import ImageFont
+    f = ImageFont.truetype(SUB_FONT, SUB_SIZE)
+    l, tp, r, bt = f.getbbox(text, stroke_width=4)
+    pad = 26
+    w, h = r - l + 2 * pad, bt - tp + 2 * pad
+    sh = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).text((pad - l, pad - tp + 6), text, font=f, fill=(0, 0, 0, 170),
+                            stroke_width=4, stroke_fill=(0, 0, 0, 170))
+    img = sh.filter(ImageFilter.GaussianBlur(7))
+    txt = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(txt).text((pad - l, pad - tp), text, font=f, fill=WHITE, stroke_width=4,
+                             stroke_fill=(40, 10, 10))
+    if gold:  # золотой градиент поверх белой заливки
+        arr = np.asarray(txt).astype(np.float32)
+        yy = np.linspace(0, 1, h)[:, None, None]
+        grad = np.array([255, 246, 200]) * (1 - yy) + np.array([240, 170, 50]) * yy
+        fill = (arr[..., 0] > 180) & (arr[..., 1] > 180)
+        arr[..., :3] = np.where(fill[..., None], np.broadcast_to(grad, arr[..., :3].shape), arr[..., :3])
+        txt = Image.fromarray(arr.astype(np.uint8), "RGBA")
+    img.alpha_composite(txt)
+    E._cache[k] = (img, pad)
+    return img, pad
+
+
+def highlight_box(w, h):
+    """Красная плашка с золотой каймой под текущим словом."""
+    w, h = int(w // 4 * 4), int(h)
+    k = ("hbox", w, h)
+    if k in E._cache:
+        return E._cache[k]
+    ss, pad = 2, 30
+    W2, H2 = (w + 2 * pad) * ss, (h + 2 * pad) * ss
+    sh = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle((pad * ss, (pad + 8) * ss, (pad + w) * ss, (pad + h + 8) * ss),
+                                         h * 0.32 * ss, fill=(0, 0, 0, 120))
+    img = sh.filter(ImageFilter.GaussianBlur(10 * ss))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((pad * ss, pad * ss, (pad + w) * ss, (pad + h) * ss), h * 0.32 * ss,
+                        fill=GOLD + (255,))
+    b = 4 * ss
+    inner = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
+    ImageDraw.Draw(inner).rounded_rectangle((pad * ss + b, pad * ss + b, (pad + w) * ss - b, (pad + h) * ss - b),
+                                            h * 0.32 * ss - b, fill=(255, 255, 255, 255))
+    yy = np.linspace(0, 1, H2)[:, None, None]
+    grad = np.array([238, 52, 62]) * (1 - yy) + np.array([176, 16, 32]) * yy
+    red = np.dstack([np.broadcast_to(grad, (H2, W2, 3)), np.asarray(inner)[..., 3:]]).astype(np.uint8)
+    img.alpha_composite(Image.fromarray(red, "RGBA"))
+    img = img.resize((w + 2 * pad, h + 2 * pad), Image.LANCZOS)
+    E._cache[k] = img
+    return img
+
+
 def subtitles(c, t):
-    live = [ph for ph in SUBS if ph[0][1] - 0.05 <= t < ph[-1][2] + 0.12]
+    live = [ph for ph in SUBS if ph[0][1] - 0.05 <= t < ph[-1][2] + 0.15]
     if not live:
         return
     ph = live[-1]
     st, en = ph[0][1], ph[-1][2]
-    a_in = ease_back(prog(t, st - 0.05, 0.22), 2.5)
-    a_out = 1 - prog(t, en + 0.02, 0.1)
-    imgs = []
-    for w, ws, we in ph:
-        active = ws <= t < we + (0.1 if (w, ws, we) == ph[-1] else 0)
-        if active:
-            col = YELLOW
-        elif w in ACCENT:
-            col = (255, 236, 200)
-        else:
-            col = WHITE
-        im = label(w.upper(), 86, col, 7, (0, 0, 0))
-        pop = 1 + 0.14 * (1 - ease_out(prog(t, ws, 0.18))) if active else 1
-        imgs.append((im, pop))
-    gap = -14
-    total = sum(im.width * p for im, p in imgs) + gap * (len(imgs) - 1)
-    if total > W - 60:
-        k = (W - 60) / total
-        imgs = [(im.resize((int(im.width * k), int(im.height * k)), Image.LANCZOS), p) for im, p in imgs]
-        total = sum(im.width * p for im, p in imgs) + gap * k * (len(imgs) - 1)
-        gap *= k
-    x = W / 2 - total / 2
-    for im, pop in imgs:
-        paste(c, im, x + im.width * pop / 2, SUB_Y, a_out * clamp(a_in * 1.5), a_in * pop)
-        x += im.width * pop + gap
+    a_out = 1 - ease_in_out(prog(t, en + 0.02, 0.13))
+    words = [(sub_word(w.upper(), w in ACCENT), ws, we) for w, ws, we in ph]
+    gap = 50
+    widths = [im.width - 2 * pad for (im, pad), _, _ in words]
+    total = sum(widths) + gap * (len(words) - 1)
+    k = min(1.0, (W - 120) / total)
+    # позиции центров слов
+    xs, x = [], W / 2 - total * k / 2
+    for wd in widths:
+        xs.append(x + wd * k / 2)
+        x += (wd + gap) * k
+    # текущее слово и плавное перемещение плашки от предыдущего
+    idx = None
+    for i, (_, ws, we) in enumerate(words):
+        if t >= ws - 0.02:
+            idx = i
+    if idx is not None:
+        ws = words[idx][1]
+        m = ease_out(prog(t, ws - 0.02, 0.16))
+        j = max(0, idx - 1) if idx > 0 else idx
+        bx = xs[j] + (xs[idx] - xs[j]) * m
+        bw = (widths[j] + (widths[idx] - widths[j]) * m) * k + 44
+        bh = SUB_SIZE * 1.18 * k
+        pop = 1 + 0.08 * math.sin(math.pi * prog(t, ws - 0.02, 0.22))
+        appear = ease_back(prog(t, st - 0.05, 0.25), 2.0)
+        paste(c, highlight_box(bw, bh), bx, SUB_Y + 4, a_out * clamp(appear * 1.5), appear * pop)
+        # жұлдызша на углу плашки, когда начинается слово
+        sp = prog(t, ws, 0.45)
+        if 0 < sp < 1:
+            paste(c, _star(30), bx + bw / 2 - 10, SUB_Y - bh / 2 + 4, a_out * math.sin(sp * math.pi),
+                  0.6 + 0.6 * math.sin(sp * math.pi), rot=sp * 120)
+    # слова: выезжают снизу по очереди
+    for i, ((im, pad), ws, we) in enumerate(words):
+        p = prog(t, st - 0.05 + i * 0.05, 0.28)
+        if p <= 0:
+            continue
+        dy = 40 * (1 - ease_out(p)) - 20 * (1 - a_out)
+        sc = k * (1.06 if i == idx and t < we + 0.1 else 1.0) * (0.9 + 0.1 * ease_back(p, 2))
+        paste(c, im, xs[i], SUB_Y + dy, a_out * clamp(p * 2), sc)
 
 
 _mask_cache = {}
