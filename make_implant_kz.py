@@ -61,6 +61,7 @@ SECTIONS = [
 ]
 STEPS = ["ДИАГНОСТИКА", "ИМПЛАНТ ОРНАТУ", "УАҚЫТША КОРОНКА"]
 GAP = 0.35             # пауза между фразами
+MUSIC_STYLE = "warm"   # "warm" — светлое пианино, "tech" — электроника как в visual_reel
 # ===================================================================
 
 
@@ -257,13 +258,101 @@ def render_frame(t):
 
 
 # ------------------------------ audio ------------------------------
+def make_music_warm(path, total, starts, sr=44100):
+    """Светлая мотивирующая музыка 92 BPM, C–G–Am–F: пианино, тёплый пэд,
+    колокольчики, мягкая бочка и шейкер; на смене секций — лёгкий «вжух»."""
+    rng = np.random.default_rng(17)
+    n = int(total * sr)
+    L, R = np.zeros(n), np.zeros(n)
+    beat = 60 / 92
+    bar = beat * 4
+    chords = [[261.63, 329.63, 392.0], [196.0, 246.94, 293.66], [220.0, 261.63, 329.63], [174.61, 220.0, 261.63]]
+    bass = [65.41, 49.0, 55.0, 43.65]
+    melody = [[659.25, 783.99, 659.25, 587.33], [587.33, 493.88, 587.33, 392.0],
+              [523.25, 659.25, 523.25, 440.0], [440.0, 523.25, 587.33, 523.25]]
+
+    def add(t0, sig, pan=0.0, vol=1.0):
+        a0 = int(t0 * sr)
+        a1 = min(n, a0 + len(sig))
+        if 0 <= a0 < n:
+            L[a0:a1] += vol * sig[:a1 - a0] * (1 - pan)
+            R[a0:a1] += vol * sig[:a1 - a0] * (1 + pan)
+
+    def piano(f, dur):
+        s = np.arange(int(dur * sr)) / sr
+        env = np.minimum(1, s / 0.004) * np.exp(-s * 2.2)
+        sig = sum(np.sin(2 * np.pi * f * k * s) * a * np.exp(-s * k * 0.8) for k, a in ((1, 1), (2, 0.45), (3, 0.2), (4, 0.1)))
+        return sig * env
+
+    def bell(f, dur=1.4):
+        s = np.arange(int(dur * sr)) / sr
+        return (np.sin(2 * np.pi * f * s) + 0.4 * np.sin(2 * np.pi * f * 2.76 * s) * np.exp(-s * 6)) * np.exp(-s * 3)
+
+    nbar = int(total / bar) + 1
+    for k in range(nbar):
+        t0 = k * bar
+        ch = chords[k % 4]
+        # пэд
+        s = np.arange(int(bar * sr)) / sr
+        env = np.minimum(1, s / 0.5) * np.minimum(1, (bar - s) / 0.5)
+        pad = sum(np.sin(2 * np.pi * f * (1 + d) * s) for f in ch for d in (-0.002, 0.002)) * 0.012 * env
+        add(t0, pad)
+        # пианино: аккорд на 1 и 3, ломаный на 2 и 4
+        for b in range(4):
+            tb = t0 + b * beat
+            if b % 2 == 0:
+                for j, f in enumerate(ch):
+                    add(tb + j * 0.012, piano(f, 1.6), -0.15, 0.05)
+            else:
+                add(tb, piano(ch[1] * 2, 0.8), 0.2, 0.035)
+                add(tb + beat / 2, piano(ch[2] * 2, 0.8), 0.2, 0.03)
+            # бас
+            add(tb, piano(bass[k % 4], 0.6), 0, 0.09 if b == 0 else 0.05)
+        # колокольчики-мелодия со 2-го такта
+        if k >= 1:
+            for b, f in enumerate(melody[k % 4]):
+                add(t0 + b * beat + beat * 0.5 * (b % 2), bell(f), 0.3 * (1 if b % 2 else -1), 0.035)
+    # мягкая бочка + шейкер после хука
+    beat_start = starts[1] if len(starts) > 1 else 0
+    for i in range(int(total / beat) + 1):
+        t0 = i * beat
+        if t0 < beat_start:
+            continue
+        s = np.arange(int(0.3 * sr)) / sr
+        add(t0, np.exp(-s * 12) * np.sin(2 * np.pi * (55 * s + 1.8 * (1 - np.exp(-s * 30)))), 0, 0.35)
+        for h in range(2):
+            s = np.arange(int(0.06 * sr)) / sr
+            sh = rng.standard_normal(len(s))
+            sh = (sh - np.convolve(sh, np.ones(5) / 5, "same")) * np.sin(np.pi * s / s[-1]) ** 2
+            add(t0 + h * beat / 2 + beat / 4, sh, 0.35, 0.05 if h else 0.03)
+    # «вжух» на сменах секций
+    for ts in starts[1:]:
+        s = np.arange(int(0.6 * sr)) / sr
+        sw = np.convolve(rng.standard_normal(len(s)), np.ones(14) / 14, "same") * (s / s[-1]) ** 2
+        add(ts - 0.6, sw * (1 - s / s[-1]), -0.4, 0.25)
+        add(ts - 0.6, sw * (s / s[-1]), 0.4, 0.25)
+    fade = int(1.8 * sr)
+    L[-fade:] *= np.linspace(1, 0, fade)
+    R[-fade:] *= np.linspace(1, 0, fade)
+    st = np.tanh(np.stack([L, R], 1) * 1.5)
+    st = st / (np.max(np.abs(st)) + 1e-9) * 0.85
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((st * 32767).astype(np.int16).tobytes())
+
+
 def build_audio(voice, total, path):
     V.STARTS = [s["t0"] for s in SECTIONS]
     V.DURS = [s["t1"] - s["t0"] for s in SECTIONS]
     V.DUR = total
     V.SFX = False
     mpath = path + ".music.wav"
-    V.make_music_tech(mpath)
+    if MUSIC_STYLE == "warm":
+        make_music_warm(mpath, total, V.STARTS)
+    else:
+        V.make_music_tech(mpath)
     with wave.open(mpath) as w:
         msr = w.getframerate()
         m = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32).reshape(-1, 2) / 32768
