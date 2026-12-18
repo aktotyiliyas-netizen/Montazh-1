@@ -30,14 +30,16 @@ W, H, FPS = 1080, 1920, 30
 
 # ============================ НАСТРОЙКИ ============================
 YEAR = "2027"
-INTRO_TITLE = ["Жаңа жылыңыз", "құтты болсын!"]
-INTRO_NOTE = "Ортодонт Алибек Ахмет"
+HOOK_RIBBON = "ЖАҢА ЖЫЛДЫҚ АКЦИЯ"
+HOOK_LINE = "БРЕКЕТ"
+HOOK_NOTE = "Жаңа жылға — жаңа күлкімен!"
+HOOK_SRC = (13.0, 16.4)  # отрезок анимации брекетов внутри шара на хуке
 OUTRO_TITLE = ["Жаңа жылда —", "жаңа күлкі!"]
 OUTRO_BADGE = "ТЕГІН КОНСУЛЬТАЦИЯ"
 OUTRO_BUTTON = "Подробнее"
 PRICE = "29 999 ₸"
 
-INTRO = 3.5          # длительность интро
+INTRO = 2.8          # длительность хука (первый кадр сразу полностью собран)
 OUTRO = 3.6          # длительность финала
 # Субтитры (время внутри видео доктора): фраза = [(слово, начало, конец), ...]
 SUBS = [
@@ -189,32 +191,150 @@ def letters_in(c, text, size, cx, cy, t0, t, col=WHITE, stroke=6, stroke_col=(12
 
 
 # --------------------------- сцены ---------------------------------
+def _bokeh():
+    """Тёплые размытые огоньки на фоне хука (слой выше кадра — для дрейфа)."""
+    rnd = random.Random(11)
+    im = Image.new("RGBA", (W, H + 400), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for _ in range(46):
+        x, y, r = rnd.uniform(0, W), rnd.uniform(0, H + 400), rnd.uniform(18, 70)
+        col = rnd.choice([(255, 200, 90), (255, 160, 80), (255, 230, 170), (255, 90, 90), (140, 190, 255)])
+        d.ellipse((x - r, y - r, x + r, y + r), fill=col + (int(rnd.uniform(40, 110)),))
+    return im.filter(ImageFilter.GaussianBlur(9))
+
+
+BOKEH = _bokeh()
+BAUBLE_R = 330          # радиус шара
+BAUBLE_C = (W // 2, 1010)
+
+
+def _ribbon(text):
+    k = ("ribbon", text)
+    if k in E._cache:
+        return E._cache[k]
+    t_img = label(text, 54, WHITE, 0)
+    tw = t_img.width - 40
+    w, h, ss = tw + 90, 100, 2
+    pad = 90
+    Wd, Hd = (w + 2 * pad) * ss, (h + 2 * pad) * ss
+    im = Image.new("RGBA", (Wd, Hd), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    x0, y0, x1, y1 = pad * ss, pad * ss, (pad + w) * ss, (pad + h) * ss
+    dk, tail, drop = (120, 8, 20, 255), 80 * ss, 26 * ss
+    # хвосты ленты с вырезом
+    d.polygon([(x0 + 30 * ss, y0 + drop), (x0 - tail, y0 + drop), (x0 - tail + 34 * ss, (y0 + y1) / 2 + drop),
+               (x0 - tail, y1 + drop), (x0 + 30 * ss, y1 + drop)], fill=dk)
+    d.polygon([(x1 - 30 * ss, y0 + drop), (x1 + tail, y0 + drop), (x1 + tail - 34 * ss, (y0 + y1) / 2 + drop),
+               (x1 + tail, y1 + drop), (x1 - 30 * ss, y1 + drop)], fill=dk)
+    d.polygon([(x0, y1), (x0 + 30 * ss, y1 + drop), (x0 + 30 * ss, y1)], fill=(80, 0, 10, 255))
+    d.polygon([(x1, y1), (x1 - 30 * ss, y1 + drop), (x1 - 30 * ss, y1)], fill=(80, 0, 10, 255))
+    sh = Image.new("RGBA", (Wd, Hd), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rectangle((x0, y0 + 14 * ss, x1, y1 + 14 * ss), fill=(0, 0, 0, 130))
+    im = Image.alpha_composite(sh.filter(ImageFilter.GaussianBlur(14 * ss)), im)
+    d = ImageDraw.Draw(im)
+    d.rectangle((x0, y0, x1, y1), fill=GOLD + (255,))
+    yy = np.linspace(0, 1, y1 - y0 - 12 * ss)[:, None, None]
+    grad = np.array([236, 46, 58]) * (1 - yy) + np.array([168, 14, 30]) * yy
+    band = np.broadcast_to(grad, (len(yy), x1 - x0 - 12 * ss, 3))
+    im.paste(Image.fromarray(band.astype(np.uint8)), (x0 + 6 * ss, y0 + 6 * ss))
+    im = im.resize((w + 2 * pad, h + 2 * pad), Image.LANCZOS)
+    paste(im, t_img, im.width / 2, im.height / 2)
+    E._cache[k] = im
+    return im
+
+
+def _bauble_overlay():
+    """Золотой обод, блик и колпачок шара (поверх видео внутри круга)."""
+    R, ss = BAUBLE_R, 2
+    S = (2 * R + 200)
+    im = Image.new("RGBA", (S * ss, S * ss), (0, 0, 0, 0))
+    c = S * ss / 2
+    d = ImageDraw.Draw(im)
+    d.ellipse((c - R * ss, c - R * ss, c + R * ss, c + R * ss), outline=GOLD + (255,), width=18 * ss)
+    d.ellipse((c - (R - 9) * ss, c - (R - 9) * ss, c + (R - 9) * ss, c + (R - 9) * ss),
+              outline=(255, 245, 200, 255), width=3 * ss)
+    # блик
+    gl = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    ImageDraw.Draw(gl).ellipse((c - R * 0.72 * ss, c - R * 0.86 * ss, c - R * 0.12 * ss, c - R * 0.45 * ss),
+                               fill=(255, 255, 255, 120))
+    gl = gl.filter(ImageFilter.GaussianBlur(22 * ss))
+    im.alpha_composite(gl)
+    # колпачок
+    cw, chh = 150 * ss, 70 * ss
+    top = c - R * ss - chh + 14 * ss
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((c - cw / 2, top, c + cw / 2, top + chh), 14 * ss, fill=GOLD_D + (255,))
+    for i in range(1, 6):
+        x = c - cw / 2 + i * cw / 6
+        d.line((x, top + 8 * ss, x, top + chh - 8 * ss), fill=(255, 226, 140, 255), width=5 * ss)
+    d.ellipse((c - 28 * ss, top - 50 * ss, c + 28 * ss, top + 6 * ss), outline=GOLD + (255,), width=9 * ss)
+    return im.resize((S, S), Image.LANCZOS)
+
+
+BAUBLE = _bauble_overlay()
+_circle = Image.new("L", (2 * BAUBLE_R * 2, 2 * BAUBLE_R * 2), 0)
+ImageDraw.Draw(_circle).ellipse((0, 0, _circle.width, _circle.height), fill=255)
+CIRCLE = _circle.resize((2 * BAUBLE_R, 2 * BAUBLE_R), Image.LANCZOS)
+
+
+def shine(img, t, period=1.6, delay=0.3):
+    """Блик, пробегающий по тексту слева направо."""
+    ph = (t - delay) % period / 0.7
+    if ph >= 1 or t < delay:
+        return img
+    arr = np.asarray(img).astype(np.float32)
+    h, w = arr.shape[:2]
+    xx = np.arange(w)[None, :] + 0.4 * np.arange(h)[:, None]
+    cx = -0.3 * w + ph * 1.8 * w
+    band = np.exp(-((xx - cx) / (w * 0.06)) ** 2)[..., None]
+    arr[..., :3] = arr[..., :3] + (255 - arr[..., :3]) * band * 0.85
+    return Image.fromarray(arr.astype(np.uint8), "RGBA")
+
+
+HOOK_FRAMES = []
+
+
 def intro(t):
+    """Хук: уже на первом кадре всё собрано — лента акции, шар с брекетами, цена."""
     c = BG.copy()
+    c.alpha_composite(BOKEH.crop((0, int(200 + 120 * t) % 400, W, int(200 + 120 * t) % 400 + H)))
     snow(c, t + 5, 0.9)
-    garland(c, t, drop_start=0.0)
-    # искры вокруг года
-    for i in range(7):
-        a = (t * 0.8 + i / 7) % 1.0
-        ang = i * 0.9 + 0.3
-        r = 400 + 40 * math.sin(i)
-        paste(c, _star(30), W / 2 + r * math.cos(ang) * 1.1, 760 + r * 0.55 * math.sin(ang),
-              math.sin(a * math.pi) * clamp((t - 0.8) * 2), 0.5 + 0.6 * math.sin(a * math.pi))
-    # год — большие золотые цифры, по одной
-    f = E.font(260)
-    total = f.getlength(YEAR)
-    x = W / 2 - total / 2
-    for i, ch in enumerate(YEAR):
-        p = prog(t, 0.55 + i * 0.12, 0.5)
-        wch = f.getlength(ch)
-        if p > 0:
-            paste(c, gold_text(ch, 260, 8), x + wch / 2, 760 - 120 * (1 - ease_out(p)), clamp(p * 2),
-                  ease_back(p, 2.2), rot=(1 - ease_out(p)) * 25)
-        x += wch
-    letters_in(c, INTRO_TITLE[0], 92, W / 2, 1010, 1.0, t)
-    letters_in(c, INTRO_TITLE[1], 92, W / 2, 1120, 1.35, t)
-    p = prog(t, 2.0, 0.4)
-    paste(c, label(INTRO_NOTE, 48, GOLD, 0, weight="SemiBold"), W / 2, 1260, p, 0.9 + 0.1 * ease_out(p))
+    # нить шара тянется от гирлянды
+    sway = 3.2 * math.sin(t * 2.4)
+    bx = BAUBLE_C[0] + math.sin(math.radians(sway)) * 700
+    by = BAUBLE_C[1]
+    ImageDraw.Draw(c).line((W / 2, 0, bx, by - BAUBLE_R - 90), fill=(255, 220, 140, 255), width=4)
+    garland(c, t)
+    # шар: видео брекетов в круге + обод, мягкое «дыхание»
+    zoom = 1 + 0.025 * math.sin(t * 3)
+    if HOOK_FRAMES:
+        fr = HOOK_FRAMES[min(int(t * FPS), len(HOOK_FRAMES) - 1)].convert("RGBA")
+        fr.putalpha(CIRCLE)
+        ball = Image.new("RGBA", BAUBLE.size, (0, 0, 0, 0))
+        ball.alpha_composite(fr, ((BAUBLE.width - fr.width) // 2, (BAUBLE.height - fr.height) // 2))
+        ball.alpha_composite(BAUBLE)
+    else:
+        ball = BAUBLE
+    halo = E._cache.get("halo")
+    if halo is None:
+        halo = Image.new("RGBA", (900, 900), (0, 0, 0, 0))
+        ImageDraw.Draw(halo).ellipse((90, 90, 810, 810), fill=(255, 200, 100, 90))
+        halo = E._cache["halo"] = halo.filter(ImageFilter.GaussianBlur(60))
+    paste(c, halo, bx, by, 0.7 + 0.3 * math.sin(t * 4))
+    paste(c, ball, bx, by - 30, 1.0, zoom, rot=-sway)
+    # искры вокруг шара
+    for i in range(8):
+        a = (t * 0.9 + i / 8) % 1.0
+        ang = i * 0.785 + 0.4
+        paste(c, _star(30), bx + (BAUBLE_R + 70) * math.cos(ang), by + (BAUBLE_R + 70) * math.sin(ang),
+              math.sin(a * math.pi), 0.5 + 0.6 * math.sin(a * math.pi), rot=a * 90)
+    # лента «Жаңа жылдық акция»
+    paste(c, _ribbon(HOOK_RIBBON), W / 2, 470, 1.0, 1 + 0.03 * math.sin(t * 5))
+    # «БРЕКЕТ» + цена с бегущим бликом
+    paste(c, label(HOOK_LINE, 92, WHITE, 6, (60, 0, 10)), W / 2, 1420)
+    price = shine(gold_text(PRICE + "-ден", 134, 8), t)
+    paste(c, price, W / 2, 1550, 1.0, 1 + 0.035 * math.sin(t * 6))
+    paste(c, label(HOOK_NOTE, 52, (255, 236, 200), 0, weight="SemiBold"), W / 2, 1675)
     return c
 
 
@@ -436,9 +556,9 @@ def intro_to_doctor(card, frame, t):
     p = ease_in_out(prog(t, 0, 0.55))
     if p >= 1:
         return frame
-    r = int(p * math.hypot(W, H) / 2 + 1)
+    r = int(BAUBLE_R + p * (math.hypot(W, H) / 2 + 100 - BAUBLE_R))
     m = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(m).ellipse((W / 2 - r, 900 - r, W / 2 + r, 900 + r), fill=255)
+    ImageDraw.Draw(m).ellipse((W / 2 - r, 970 - r, W / 2 + r, 970 + r), fill=255)
     m = m.filter(ImageFilter.GaussianBlur(6))
     out = card.copy()
     out.paste(frame, (0, 0), m)
@@ -563,22 +683,23 @@ def make_music(path, dur, speech, sr=48000):
 
 
 # --------------------------- рендер --------------------------------
-def braces_frames(src):
-    """Кадры анимации брекетов, ускоренные так, чтобы BRACES_SRC уложился во вставку."""
-    a, b = BRACES_SRC
-    speed = (b - a) / (BRACES[1] - BRACES[0])
+def braces_frames(src, rng=BRACES_SRC, length=BRACES[1] - BRACES[0], size=900):
+    """Квадратные кадры анимации брекетов: отрезок rng, растянутый/ускоренный до length секунд."""
+    a, b = rng
+    speed = (b - a) / length
     cmd = ["ffmpeg", "-v", "error", "-ss", str(a), "-t", str(b - a), "-i", src,
-           "-vf", f"setpts=PTS/{speed:.4f},fps={FPS},crop=min(iw\\,ih):min(iw\\,ih),scale=900:900",
+           "-vf", f"setpts=PTS/{speed:.4f},fps={FPS},crop=min(iw\\,ih):min(iw\\,ih),scale={size}:{size}",
            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     raw = subprocess.run(cmd, stdout=subprocess.PIPE, check=True).stdout
-    sz = 900 * 900 * 3
-    return [Image.frombuffer("RGB", (900, 900), raw[i:i + sz]) for i in range(0, len(raw) - sz + 1, sz)]
+    sz = size * size * 3
+    return [Image.frombuffer("RGB", (size, size), raw[i:i + sz]) for i in range(0, len(raw) - sz + 1, sz)]
 
 
 def render(doc_src, br_src, times=None):
     os.makedirs(OUT_DIR, exist_ok=True)
     doc_dur = E.probe_duration(doc_src)
     brf = braces_frames(br_src)
+    HOOK_FRAMES[:] = braces_frames(br_src, HOOK_SRC, INTRO + 0.6, 2 * BAUBLE_R)
     total = INTRO + doc_dur + OUTRO
 
     def br_at(td):
