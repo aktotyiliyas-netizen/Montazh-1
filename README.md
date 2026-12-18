@@ -31,3 +31,11 @@ python3 edit_hook.py исходник.MOV preview 3.0 8.5
 cd cgi && npm install && node render.mjs                       # → out/braces_cgi.mp4
 node render.mjs --w 540 --h 960 --stills 1,4.5,9.9             # быстрые превью в cgi/frames/
 ```
+
+## Суреттен анимация (орнында қозғалады)
+
+`out/braces_loop.mp4` — 1080×1920, 6 сек, үздіксіз қайталанатын (loop): жеңіл қалқу, тербелу, жарық жолағы, брекеттерде жарқыл.
+
+```
+python3 animate_image.py сурет.jpg
+```
