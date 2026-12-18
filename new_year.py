@@ -1,0 +1,536 @@
+#!/usr/bin/env python3
+"""Новогодняя открытка: монтаж видео ортодонта + анимация + субтитры.
+
+    python3 new_year.py <доктор.mov> <брекеты.mp4>                → out/new_year_card.mp4
+    python3 new_year.py <доктор.mov> <брекеты.mp4> preview 1 5 9  → кадры-превью в out/
+
+Структура (1080x1920, 30 fps):
+  интро-открытка (гирлянда опускается, снег, «Жаңа жылыңызбен!», 2027)
+  → видео доктора с гирляндой, снегом и субтитрами по словам
+    (на словах про брекеты — вставка 3D-анимации брекетов и цена)
+  → финальная открытка с призывом нажать «Подробнее».
+Гирлянда — assets/garland.png (вырезана из присланной картинки).
+"""
+import math
+import os
+import random
+import subprocess
+import sys
+import wave
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
+
+import edit_hook as E
+from edit_hook import clamp, ease_back, ease_in_out, ease_out, label, paste, pill, prog
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+OUT_DIR = os.path.join(ROOT, "out")
+W, H, FPS = 1080, 1920, 30
+
+# ============================ НАСТРОЙКИ ============================
+YEAR = "2027"
+INTRO_TITLE = ["Жаңа жылыңыз", "құтты болсын!"]
+INTRO_NOTE = "Ортодонт Алибек Ахмет"
+OUTRO_TITLE = ["Жаңа жылда —", "жаңа күлкі!"]
+OUTRO_BADGE = "ТЕГІН КОНСУЛЬТАЦИЯ"
+OUTRO_BUTTON = "Подробнее"
+PRICE = "29 999 ₸"
+
+INTRO = 3.5          # длительность интро
+OUTRO = 3.6          # длительность финала
+# Субтитры (время внутри видео доктора): фраза = [(слово, начало, конец), ...]
+SUBS = [
+    [("Тоқтаңыз!", 0.00, 0.86)],
+    [("Жаңа", 0.90, 1.24), ("жылға", 1.24, 1.54)],
+    [("не", 1.54, 1.76), ("тілейсіз?", 1.76, 2.14)],
+    [("Егер", 2.18, 2.86), ("әдемі", 2.86, 3.14), ("күлкі", 3.14, 3.34)],
+    [("болатын", 3.34, 3.66), ("болса,", 3.66, 3.94)],
+    [("оны", 3.94, 4.32), ("жоспарға", 4.32, 4.82)],
+    [("айналдыратын", 4.82, 5.20), ("кез келді!", 5.20, 5.66)],
+    [("Мен", 5.70, 6.00), ("ортодонт", 6.00, 6.38)],
+    [("Алибек", 6.38, 6.78), ("Ахмет.", 6.78, 7.24)],
+    [("Бізде", 7.32, 7.68), ("брекет", 7.68, 8.22)],
+    [("небәрі", 8.22, 8.50), ("29 999", 8.50, 9.96)],
+    [("теңгеден", 9.96, 10.36), ("болып жатыр.", 10.36, 11.00)],
+    [("Тегін", 11.22, 11.92), ("консультацияға", 11.92, 12.46)],
+    [("жазылғыңыз", 12.46, 12.90), ("келсе,", 12.90, 13.22)],
+    [("астындағы", 13.22, 13.74), ("«Подробнее»", 13.74, 14.12)],
+    [("батырмасын", 14.12, 14.70), ("басыңыз!", 14.70, 15.30)],
+]
+ACCENT = {"Тоқтаңыз!", "Жаңа", "жылға", "күлкі", "29 999", "теңгеден", "Тегін", "«Подробнее»"}
+SUB_Y = 1440
+BRACES = (7.32, 11.05)   # вставка анимации брекетов (время видео доктора)
+BRACES_SRC = (0.0, 12.0)  # какой отрезок анимации показать (ускоряется)
+MUSIC_VOL = 0.75
+# ===================================================================
+
+NAVY = (12, 28, 62)
+NAVY2 = (28, 56, 112)
+GOLD = (255, 205, 90)
+GOLD_D = (214, 150, 40)
+RED = (214, 30, 46)
+WHITE = (255, 255, 255)
+YELLOW = (255, 214, 64)
+
+_garland = Image.open(os.path.join(ROOT, "assets", "garland.png")).convert("RGBA")
+GARLAND = _garland.resize((W, int(_garland.height * W / _garland.width)), Image.LANCZOS)
+# центры шаров/звёзд на гирлянде (для мерцания), в координатах кадра
+GLINTS = [(145, 290), (270, 228), (330, 60), (410, 65), (825, 290), (880, 110), (860, 50), (1040, 230),
+          (60, 80), (220, 30), (230, 270), (920, 255)]
+
+
+# --------------------------- фон и снег -----------------------------
+def _bg_card():
+    y = np.linspace(0, 1, H)[:, None, None]
+    x = np.linspace(-1, 1, W)[None, :, None]
+    top, bot = np.array(NAVY2, float), np.array(NAVY, float)
+    g = top * (1 - y) + bot * y
+    glow = np.exp(-((x * 0.9) ** 2 + ((y - 0.42) * 2.2) ** 2) * 2.2)
+    g = g + glow * np.array([40, 60, 110])
+    return Image.fromarray(np.clip(g, 0, 255).astype(np.uint8)).convert("RGBA")
+
+
+BG = _bg_card()
+
+random.seed(7)
+FLAKES = [dict(x=random.uniform(0, W), y=random.uniform(-H, H), r=random.choice([3, 4, 5, 6, 8, 10]),
+               sp=random.uniform(70, 190), sw=random.uniform(0.6, 1.6), ph=random.uniform(0, 6.3),
+               a=random.uniform(0.5, 1.0)) for _ in range(110)]
+_flake_cache = {}
+
+
+def _flake(r):
+    if r not in _flake_cache:
+        s = r * 6
+        im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        ImageDraw.Draw(im).ellipse((s / 2 - r, s / 2 - r, s / 2 + r, s / 2 + r), fill=(255, 255, 255, 255))
+        _flake_cache[r] = im.filter(ImageFilter.GaussianBlur(r * 0.35))
+    return _flake_cache[r]
+
+
+def snow(c, t, alpha=1.0, density=1.0):
+    n = int(len(FLAKES) * density)
+    for f in FLAKES[:n]:
+        y = (f["y"] + t * f["sp"]) % (H + 200) - 100
+        x = f["x"] + 40 * math.sin(t * f["sw"] + f["ph"])
+        paste(c, _flake(f["r"]), x, y, alpha * f["a"])
+
+
+def _star(size, col=(255, 250, 220)):
+    k = ("star", size)
+    if k not in E._cache:
+        s = size * 4
+        im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        c = s / 2
+        d.polygon([(c, 0), (c + s * 0.06, c - s * 0.06), (s, c), (c + s * 0.06, c + s * 0.06), (c, s),
+                   (c - s * 0.06, c + s * 0.06), (0, c), (c - s * 0.06, c - s * 0.06)], fill=col + (255,))
+        glow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        ImageDraw.Draw(glow).ellipse((c - s * 0.18, c - s * 0.18, c + s * 0.18, c + s * 0.18), fill=col + (200,))
+        glow = glow.filter(ImageFilter.GaussianBlur(s * 0.08))
+        glow.alpha_composite(im)
+        E._cache[k] = glow
+    return E._cache[k]
+
+
+def glints(c, t, dy=0, alpha=1.0):
+    for i, (x, y) in enumerate(GLINTS):
+        ph = (t * 0.9 + i * 0.37) % 1.6
+        if ph < 0.6:
+            a = math.sin(ph / 0.6 * math.pi)
+            paste(c, _star(34), x, y + dy, alpha * a, 0.5 + 0.7 * a, rot=ph * 90)
+
+
+def garland(c, t, drop_start=None):
+    """Гирлянда сверху с лёгким покачиванием; drop_start — момент, когда она опускается в кадр."""
+    dy = 0
+    if drop_start is not None:
+        dy = -GARLAND.height * (1 - ease_back(prog(t, drop_start, 0.9), 1.4))
+    rot = 0.7 * math.sin(t * 1.3)
+    g = GARLAND.rotate(rot, resample=Image.BICUBIC, center=(W / 2, -400))
+    c.alpha_composite(g, (0, int(dy)))
+    glints(c, t, dy)
+
+
+# --------------------------- текст ---------------------------------
+def gold_text(text, size, stroke=6):
+    """Золотой текст с градиентом и тёмной обводкой."""
+    k = ("gold", text, size, stroke)
+    if k in E._cache:
+        return E._cache[k]
+    base = label(text, size, WHITE, stroke, (90, 40, 0))
+    arr = np.asarray(base).astype(np.float32)
+    h = arr.shape[0]
+    yy = np.linspace(0, 1, h)[:, None]
+    top, mid, bot = np.array([255, 244, 190]), np.array(GOLD), np.array(GOLD_D)
+    grad = np.where(yy[..., None] < 0.5, top + (mid - top) * (yy[..., None] * 2),
+                    mid + (bot - mid) * ((yy[..., None] - 0.5) * 2))
+    white = (arr[..., 0] > 200) & (arr[..., 1] > 200)
+    arr[..., :3] = np.where(white[..., None], np.broadcast_to(grad, arr[..., :3].shape), arr[..., :3])
+    im = Image.fromarray(arr.astype(np.uint8), "RGBA")
+    E._cache[k] = im
+    return im
+
+
+def letters_in(c, text, size, cx, cy, t0, t, col=WHITE, stroke=6, stroke_col=(120, 10, 20), step=0.045):
+    """Текст появляется по буквам с подскоком."""
+    f = E.font(size)
+    total = f.getlength(text)
+    x = cx - total / 2
+    for i, ch in enumerate(text):
+        wch = f.getlength(ch)
+        if ch != " ":
+            p = prog(t, t0 + i * step, 0.35)
+            if p > 0:
+                im = label(ch, size, col, stroke, stroke_col)
+                paste(c, im, x + wch / 2, cy + 60 * (1 - ease_out(p)), clamp(p * 2), ease_back(p, 2.0))
+        x += wch
+
+
+# --------------------------- сцены ---------------------------------
+def intro(t):
+    c = BG.copy()
+    snow(c, t + 5, 0.9)
+    garland(c, t, drop_start=0.0)
+    # искры вокруг года
+    for i in range(7):
+        a = (t * 0.8 + i / 7) % 1.0
+        ang = i * 0.9 + 0.3
+        r = 400 + 40 * math.sin(i)
+        paste(c, _star(30), W / 2 + r * math.cos(ang) * 1.1, 760 + r * 0.55 * math.sin(ang),
+              math.sin(a * math.pi) * clamp((t - 0.8) * 2), 0.5 + 0.6 * math.sin(a * math.pi))
+    # год — большие золотые цифры, по одной
+    f = E.font(260)
+    total = f.getlength(YEAR)
+    x = W / 2 - total / 2
+    for i, ch in enumerate(YEAR):
+        p = prog(t, 0.55 + i * 0.12, 0.5)
+        wch = f.getlength(ch)
+        if p > 0:
+            paste(c, gold_text(ch, 260, 8), x + wch / 2, 760 - 120 * (1 - ease_out(p)), clamp(p * 2),
+                  ease_back(p, 2.2), rot=(1 - ease_out(p)) * 25)
+        x += wch
+    letters_in(c, INTRO_TITLE[0], 92, W / 2, 1010, 1.0, t)
+    letters_in(c, INTRO_TITLE[1], 92, W / 2, 1120, 1.35, t)
+    p = prog(t, 2.0, 0.4)
+    paste(c, label(INTRO_NOTE, 48, GOLD, 0, weight="SemiBold"), W / 2, 1260, p, 0.9 + 0.1 * ease_out(p))
+    return c
+
+
+def subtitles(c, t):
+    live = [ph for ph in SUBS if ph[0][1] - 0.05 <= t < ph[-1][2] + 0.12]
+    if not live:
+        return
+    ph = live[-1]
+    st, en = ph[0][1], ph[-1][2]
+    a_in = ease_back(prog(t, st - 0.05, 0.22), 2.5)
+    a_out = 1 - prog(t, en + 0.02, 0.1)
+    imgs = []
+    for w, ws, we in ph:
+        active = ws <= t < we + (0.1 if (w, ws, we) == ph[-1] else 0)
+        if active:
+            col = YELLOW
+        elif w in ACCENT:
+            col = (255, 236, 200)
+        else:
+            col = WHITE
+        im = label(w.upper(), 86, col, 7, (0, 0, 0))
+        pop = 1 + 0.14 * (1 - ease_out(prog(t, ws, 0.18))) if active else 1
+        imgs.append((im, pop))
+    gap = -14
+    total = sum(im.width * p for im, p in imgs) + gap * (len(imgs) - 1)
+    if total > W - 60:
+        k = (W - 60) / total
+        imgs = [(im.resize((int(im.width * k), int(im.height * k)), Image.LANCZOS), p) for im, p in imgs]
+        total = sum(im.width * p for im, p in imgs) + gap * k * (len(imgs) - 1)
+        gap *= k
+    x = W / 2 - total / 2
+    for im, pop in imgs:
+        paste(c, im, x + im.width * pop / 2, SUB_Y, a_out * clamp(a_in * 1.5), a_in * pop)
+        x += im.width * pop + gap
+
+
+_mask_cache = {}
+
+
+def rounded_mask(w, h, r):
+    k = (w, h, r)
+    if k not in _mask_cache:
+        m = Image.new("L", (w * 2, h * 2), 0)
+        ImageDraw.Draw(m).rounded_rectangle((0, 0, w * 2, h * 2), r * 2, fill=255)
+        _mask_cache[k] = m.resize((w, h), Image.LANCZOS)
+    return _mask_cache[k]
+
+
+def braces_card(c, t, br_frame):
+    """Вставка: карточка с анимацией брекетов и ценой поверх размытого видео."""
+    a, b = BRACES
+    p_in = ease_out(prog(t, a, 0.4))
+    p_out = ease_in_out(prog(t, b - 0.35, 0.35))
+    if p_in <= 0 or p_out >= 1:
+        return c
+    # затемнённый и размытый фон
+    dim = c.filter(ImageFilter.GaussianBlur(18 * p_in * (1 - p_out)))
+    shade = Image.new("RGBA", (W, H), NAVY + (int(150 * p_in * (1 - p_out)),))
+    dim.alpha_composite(shade)
+    c = dim
+    size = 900
+    sq = br_frame.resize((size, size), Image.LANCZOS).convert("RGBA")
+    sq.putalpha(rounded_mask(size, size, 60))
+    border = pill(size + 24, size + 24, GOLD + (255,), r=70)
+    scale = (0.6 + 0.4 * ease_back(prog(t, a, 0.5), 1.6)) * (1 - 0.3 * p_out)
+    alpha = clamp(p_in * 1.4) * (1 - p_out)
+    cy = 830 - 300 * p_out
+    paste(c, border, W / 2, cy, alpha, scale)
+    paste(c, sq, W / 2, cy, alpha, scale)
+    # плашка с ценой
+    pp = prog(t, 8.45, 0.45)
+    if pp > 0:
+        badge = pill(620, 150, RED + (255,), r=75)
+        bs = ease_back(pp, 2.4) * (1 - p_out)
+        paste(c, badge, W / 2, 1500, clamp(pp * 2) * (1 - p_out), bs)
+        paste(c, gold_text(PRICE + "-ден", 92, 5), W / 2, 1500, clamp(pp * 2) * (1 - p_out), bs)
+        lbl = label("БРЕКЕТ ЖҮЙЕСІ", 54, WHITE, 5, (0, 0, 0))
+        paste(c, lbl, W / 2, 1385, clamp(pp * 2) * (1 - p_out), bs)
+    return c
+
+
+def doctor(frame, t, br_frame):
+    """t — время внутри видео доктора."""
+    c = frame.convert("RGBA")
+    if BRACES[0] <= t < BRACES[1] and br_frame is not None:
+        c = braces_card(c, t, br_frame)
+    snow(c, t, 0.8, 0.6)
+    garland(c, INTRO + t)
+    # во время цены на экране субтитры не нужны — цену показывает плашка
+    if not (8.45 <= t < BRACES[1] - 0.3):
+        subtitles(c, t)
+    # кнопка «Подробнее» в конце — подсказка вниз
+    pa = prog(t, 13.6, 0.4)
+    if pa > 0:
+        bob = 18 * math.sin(t * 9)
+        arrow = _arrow()
+        paste(c, arrow, W / 2, 1640 + bob, pa)
+    return c
+
+
+def _arrow():
+    k = "arrow"
+    if k not in E._cache:
+        s = 140
+        im = Image.new("RGBA", (s * 2, s * 2), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        for off, col in ((10, (0, 0, 0, 120)), (0, YELLOW + (255,))):
+            d.polygon([(s * 0.55, s * 0.5 + off), (s * 1.45, s * 0.5 + off), (s, s * 1.2 + off)], fill=col)
+            d.rectangle((s * 0.82, 0 + off, s * 1.18, s * 0.55 + off), fill=col)
+        E._cache[k] = im.resize((s, s), Image.LANCZOS)
+    return E._cache[k]
+
+
+def outro(t, last):
+    """t — время от начала финала; last — последний кадр доктора (для перехода)."""
+    c = BG.copy()
+    snow(c, t + 20, 0.9)
+    garland(c, INTRO + 15.5 + t)
+    letters_in(c, OUTRO_TITLE[0], 100, W / 2, 640, 0.25, t, col=WHITE)
+    letters_in(c, OUTRO_TITLE[1], 116, W / 2, 770, 0.55, t, col=GOLD, stroke_col=(110, 40, 0))
+    p = prog(t, 1.2, 0.45)
+    if p > 0:
+        paste(c, pill(760, 120, (255, 255, 255, 40), r=60, shadow=False), W / 2, 960, p, ease_back(p, 2))
+        paste(c, label(OUTRO_BADGE, 56, WHITE, 0), W / 2, 960, p, ease_back(p, 2))
+    p = prog(t, 1.7, 0.5)
+    if p > 0:
+        pulse = 1 + 0.05 * math.sin(max(0, t - 2.2) * 7)
+        paste(c, pill(640, 150, RED + (255,), r=75), W / 2, 1230, p, ease_back(p, 2.2) * pulse)
+        paste(c, label(OUTRO_BUTTON + "  ›", 72, WHITE, 0), W / 2, 1230, p, ease_back(p, 2.2) * pulse)
+        paste(c, _arrow(), W / 2, 1450 + 18 * math.sin(t * 9), p)
+    glints(c, t + 3)
+    # переход: последний кадр доктора уменьшается и улетает вверх в открытку
+    pt = ease_in_out(prog(t, 0, 0.5))
+    if pt < 1:
+        s = 1 - 0.7 * pt
+        im = last.resize((int(W * s), int(H * s)), Image.LANCZOS).convert("RGBA")
+        im.putalpha(rounded_mask(im.width, im.height, int(80 * pt)))
+        paste(c, im, W / 2, H / 2 - 600 * pt, 1 - pt)
+    return c
+
+
+def intro_to_doctor(card, frame, t):
+    """Круговое раскрытие видео доктора из открытки (t — время видео доктора)."""
+    p = ease_in_out(prog(t, 0, 0.55))
+    if p >= 1:
+        return frame
+    r = int(p * math.hypot(W, H) / 2 + 1)
+    m = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(m).ellipse((W / 2 - r, 900 - r, W / 2 + r, 900 + r), fill=255)
+    m = m.filter(ImageFilter.GaussianBlur(6))
+    out = card.copy()
+    out.paste(frame, (0, 0), m)
+    return out
+
+
+# --------------------------- музыка --------------------------------
+def make_music(path, dur, speech, sr=48000):
+    """Собственная праздничная мелодия на колокольчиках + бубенцы. speech=(start, end) — приглушение."""
+    n = int(dur * sr)
+    out = np.zeros(n)
+    bpm = 128
+    beat = 60 / bpm
+
+    def bell(f, d=1.4, v=0.18):
+        m = int(d * sr)
+        s = np.arange(m) / sr
+        env = np.exp(-s * 3.2) * (1 - np.exp(-s * 400))
+        return v * env * (np.sin(2 * np.pi * f * s) + 0.45 * np.sin(2 * np.pi * f * 2.76 * s) * np.exp(-s * 4)
+                          + 0.25 * np.sin(2 * np.pi * f * 5.4 * s) * np.exp(-s * 8))
+
+    def jingle(v=0.05):
+        m = int(0.12 * sr)
+        s = np.arange(m) / sr
+        noise = np.random.default_rng(int(v * 1e6)).normal(0, 1, m)
+        hp = noise - np.convolve(noise, np.ones(6) / 6, "same")
+        return v * hp * np.exp(-s * 40)
+
+    def pad(f, d, v=0.05):
+        m = int(d * sr)
+        s = np.arange(m) / sr
+        env = np.minimum(1, s / 0.3) * np.minimum(1, (d - s) / 0.4)
+        return v * env * sum(np.sin(2 * np.pi * f * k * s) / k for k in (1, 2, 3))
+
+    def add(t, sig):
+        i = int(t * sr)
+        if i >= n:
+            return
+        j = min(n, i + len(sig))
+        out[i:j] += sig[: j - i]
+
+    hz = lambda m: 440 * 2 ** ((m - 69) / 12)
+    # аккорды: C — Am — F — G (по 4 доли)
+    chords = [(48, [60, 64, 67]), (45, [57, 60, 64]), (41, [53, 57, 60]), (43, [55, 59, 62])]
+    melody = [72, 76, 79, 76, 77, 74, 71, 74, 72, 69, 72, 76, 79, 81, 79, None,
+              76, 77, 79, 84, 81, 77, 74, 77, 79, 76, 72, 74, 76, 79, 72, None]
+    t, k = 0.0, 0
+    while t < dur:
+        root, ch = chords[(k // 4) % 4]
+        if k % 4 == 0:
+            add(t, pad(hz(root), beat * 4, 0.05))
+            for m in ch:
+                add(t, pad(hz(m), beat * 4, 0.018))
+        note = melody[(k * 2) % len(melody)]
+        if note:
+            add(t, bell(hz(note)))
+        note2 = melody[(k * 2 + 1) % len(melody)]
+        if note2:
+            add(t + beat / 2, bell(hz(note2), v=0.12))
+        add(t, jingle(0.06))
+        add(t + beat / 2, jingle(0.035))
+        t += beat
+        k += 1
+    # приглушение под голос
+    tt = np.arange(n) / sr
+    a, b = speech
+    duck = 1 - 0.72 * np.clip(np.minimum((tt - a + 0.3) / 0.3, (b + 0.4 - tt) / 0.4), 0, 1)
+    fade = np.clip(np.minimum(tt / 0.2, (dur - tt) / 1.2), 0, 1)
+    out = out / max(1e-6, np.abs(out).max()) * 0.6 * MUSIC_VOL
+    out = np.clip(out * duck * fade, -1, 1)
+    pcm = (out * 32767).astype(np.int16)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+
+
+# --------------------------- рендер --------------------------------
+def braces_frames(src):
+    """Кадры анимации брекетов, ускоренные так, чтобы BRACES_SRC уложился во вставку."""
+    a, b = BRACES_SRC
+    speed = (b - a) / (BRACES[1] - BRACES[0])
+    cmd = ["ffmpeg", "-v", "error", "-ss", str(a), "-t", str(b - a), "-i", src,
+           "-vf", f"setpts=PTS/{speed:.4f},fps={FPS},crop=min(iw\\,ih):min(iw\\,ih),scale=900:900",
+           "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    raw = subprocess.run(cmd, stdout=subprocess.PIPE, check=True).stdout
+    sz = 900 * 900 * 3
+    return [Image.frombuffer("RGB", (900, 900), raw[i:i + sz]) for i in range(0, len(raw) - sz + 1, sz)]
+
+
+def render(doc_src, br_src, times=None):
+    os.makedirs(OUT_DIR, exist_ok=True)
+    doc_dur = E.probe_duration(doc_src)
+    brf = braces_frames(br_src)
+    total = INTRO + doc_dur + OUTRO
+
+    def br_at(td):
+        i = int((td - BRACES[0]) * FPS)
+        return brf[min(max(i, 0), len(brf) - 1)] if BRACES[0] <= td < BRACES[1] else None
+
+    def frame_at(t, doc_iter, state):
+        if t < INTRO:
+            return intro(t)
+        td = t - INTRO
+        if td < doc_dur:
+            fr = next(doc_iter, None)
+            if fr is None:
+                fr = state["last_raw"]
+            state["last_raw"] = fr
+            c = doctor(fr, td, br_at(td))
+            state["last"] = c
+            if td < 0.6:
+                c = intro_to_doctor(intro(t), c, td)
+            return c
+        return outro(t - INTRO - doc_dur, state["last"])
+
+    if times is not None:
+        for t in times:
+            st = {}
+            if t >= INTRO:
+                td = min(t - INTRO, doc_dur - 0.05)
+                it = E.read_frames(doc_src, start=td)
+            else:
+                it = iter(())
+            if t >= INTRO + doc_dur:
+                st["last_raw"] = next(E.read_frames(doc_src, start=doc_dur - 0.1))
+                st["last"] = doctor(st["last_raw"], doc_dur - 0.1, None)
+            frame_at(t, it, st).convert("RGB").save(os.path.join(OUT_DIR, f"ny_prev_{t:05.2f}.png"))
+            print("превью", t)
+        return
+
+    music = os.path.join(OUT_DIR, "_music.wav")
+    make_music(music, total, (INTRO, INTRO + doc_dur))
+    tmp = os.path.join(OUT_DIR, "_ny_video.mp4")
+    out = os.path.join(OUT_DIR, "new_year_card.mp4")
+    enc = subprocess.Popen([
+        "ffmpeg", "-v", "error", "-y",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+        "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p",
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", tmp],
+        stdin=subprocess.PIPE)
+    doc_iter = E.read_frames(doc_src)
+    state = {}
+    nframes = int(round(total * FPS))
+    for i in range(nframes):
+        enc.stdin.write(frame_at(i / FPS, doc_iter, state).convert("RGB").tobytes())
+        if i % 60 == 0:
+            print(f"кадр {i}/{nframes}")
+    enc.stdin.close()
+    enc.wait()
+    ms = int(INTRO * 1000)
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y", "-i", tmp, "-i", doc_src, "-i", music,
+        "-filter_complex",
+        f"[1:a]aresample=48000,highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=5:release=80,"
+        f"loudnorm=I=-15:TP=-1.5:LRA=9,aresample=48000,adelay={ms}:all=1[v];"
+        "[2:a]aresample=48000[m];[v][m]amix=inputs=2:normalize=0:duration=longest,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]",
+        "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-t", f"{total:.3f}", "-movflags", "+faststart", out], check=True)
+    os.remove(tmp)
+    os.remove(music)
+    print("Готово:", out)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 3 and sys.argv[3] == "preview":
+        render(sys.argv[1], sys.argv[2], [float(x) for x in sys.argv[4:]])
+    else:
+        render(sys.argv[1], sys.argv[2])
