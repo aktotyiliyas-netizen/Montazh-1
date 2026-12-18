@@ -447,66 +447,111 @@ def intro_to_doctor(card, frame, t):
 
 # --------------------------- музыка --------------------------------
 def make_music(path, dur, speech, sr=48000):
-    """Собственная праздничная мелодия на колокольчиках + бубенцы. speech=(start, end) — приглушение."""
+    """«Jingle Bells» (J. Pierpont, 1857 — общественное достояние), своя аранжировка:
+    челеста-колокольчики, фортепиано, бас, мягкие барабаны, бубенцы, реверберация.
+    speech=(start, end) — музыка приглушается под голос."""
     n = int(dur * sr)
     out = np.zeros(n)
-    bpm = 128
+    rng = np.random.default_rng(3)
+    bpm = 136
     beat = 60 / bpm
+    hz = lambda m: 440 * 2 ** ((m - 69) / 12)
 
-    def bell(f, d=1.4, v=0.18):
-        m = int(d * sr)
-        s = np.arange(m) / sr
-        env = np.exp(-s * 3.2) * (1 - np.exp(-s * 400))
-        return v * env * (np.sin(2 * np.pi * f * s) + 0.45 * np.sin(2 * np.pi * f * 2.76 * s) * np.exp(-s * 4)
-                          + 0.25 * np.sin(2 * np.pi * f * 5.4 * s) * np.exp(-s * 8))
-
-    def jingle(v=0.05):
-        m = int(0.12 * sr)
-        s = np.arange(m) / sr
-        noise = np.random.default_rng(int(v * 1e6)).normal(0, 1, m)
-        hp = noise - np.convolve(noise, np.ones(6) / 6, "same")
-        return v * hp * np.exp(-s * 40)
-
-    def pad(f, d, v=0.05):
-        m = int(d * sr)
-        s = np.arange(m) / sr
-        env = np.minimum(1, s / 0.3) * np.minimum(1, (d - s) / 0.4)
-        return v * env * sum(np.sin(2 * np.pi * f * k * s) / k for k in (1, 2, 3))
-
-    def add(t, sig):
+    def add(t, sig, v=1.0):
         i = int(t * sr)
-        if i >= n:
+        if i >= n or i < 0:
             return
         j = min(n, i + len(sig))
-        out[i:j] += sig[: j - i]
+        out[i:j] += v * sig[: j - i]
 
-    hz = lambda m: 440 * 2 ** ((m - 69) / 12)
-    # аккорды: C — Am — F — G (по 4 доли)
-    chords = [(48, [60, 64, 67]), (45, [57, 60, 64]), (41, [53, 57, 60]), (43, [55, 59, 62])]
-    melody = [72, 76, 79, 76, 77, 74, 71, 74, 72, 69, 72, 76, 79, 81, 79, None,
-              76, 77, 79, 84, 81, 77, 74, 77, 79, 76, 72, 74, 76, 79, 72, None]
-    t, k = 0.0, 0
-    while t < dur:
-        root, ch = chords[(k // 4) % 4]
-        if k % 4 == 0:
-            add(t, pad(hz(root), beat * 4, 0.05))
-            for m in ch:
-                add(t, pad(hz(m), beat * 4, 0.018))
-        note = melody[(k * 2) % len(melody)]
-        if note:
-            add(t, bell(hz(note)))
-        note2 = melody[(k * 2 + 1) % len(melody)]
-        if note2:
-            add(t + beat / 2, bell(hz(note2), v=0.12))
-        add(t, jingle(0.06))
-        add(t + beat / 2, jingle(0.035))
-        t += beat
-        k += 1
-    # приглушение под голос
+    def celesta(f, d):
+        m = int((d + 1.2) * sr)
+        s = np.arange(m) / sr
+        env = np.exp(-s * 2.6) * (1 - np.exp(-s * 600))
+        return env * (np.sin(2 * np.pi * f * s) + 0.35 * np.sin(2 * np.pi * 2 * f * s) * np.exp(-s * 3)
+                      + 0.18 * np.sin(2 * np.pi * 4.07 * f * s) * np.exp(-s * 9))
+
+    def piano(f, d):
+        m = int((d + 0.6) * sr)
+        s = np.arange(m) / sr
+        env = np.exp(-s * 3.5) * (1 - np.exp(-s * 300)) * np.clip((d + 0.6 - s) / 0.3, 0, 1)
+        return env * sum(np.sin(2 * np.pi * f * k * s * (1 + 0.0004 * k)) / k ** 1.4 for k in range(1, 6))
+
+    def bass(f, d):
+        m = int(d * sr)
+        s = np.arange(m) / sr
+        env = np.exp(-s * 2.2) * (1 - np.exp(-s * 200)) * np.clip((d - s) / 0.05, 0, 1)
+        return env * (np.sin(2 * np.pi * f * s) + 0.3 * np.sin(2 * np.pi * 2 * f * s))
+
+    def kick():
+        s = np.arange(int(0.3 * sr)) / sr
+        return np.sin(2 * np.pi * (50 + 90 * np.exp(-s * 30)) * s) * np.exp(-s * 12)
+
+    def snap():
+        s = np.arange(int(0.18 * sr)) / sr
+        nz = rng.normal(0, 1, len(s))
+        nz = nz - np.convolve(nz, np.ones(4) / 4, "same")
+        return nz * np.exp(-s * 28) + 0.4 * np.sin(2 * np.pi * 190 * s) * np.exp(-s * 30)
+
+    def sleigh(v):
+        s = np.arange(int(0.16 * sr)) / sr
+        nz = rng.normal(0, 1, len(s))
+        hp = nz - np.convolve(nz, np.ones(3) / 3, "same")
+        shimmer = 1 + 0.6 * np.sin(2 * np.pi * 38 * s)
+        return v * hp * shimmer * np.exp(-s * 26)
+
+    # мелодия припева (нота MIDI, длительность в долях)
+    A4 = [(76, 1), (76, 1), (76, 2), (76, 1), (76, 1), (76, 2),
+          (76, 1), (79, 1), (72, 1.5), (74, .5), (76, 4)]
+    mel = (A4 + [(77, 1), (77, 1), (77, 1.5), (77, .5), (77, 1), (76, 1), (76, 1), (76, .5), (76, .5),
+                 (76, 1), (74, 1), (74, 1), (76, 1), (74, 2), (79, 2)]
+           + A4 + [(77, 1), (77, 1), (77, 1.5), (77, .5), (77, 1), (76, 1), (76, 1), (76, .5), (76, .5),
+                   (79, 1), (79, 1), (77, 1), (74, 1), (72, 4)])
+    # аккорды по тактам: C C C C F C D7 G7 | C C C C F C G7 C
+    CH = {"C": (48, [60, 64, 67]), "F": (41, [57, 60, 65]), "D7": (50, [57, 60, 66]),
+          "G7": (43, [59, 62, 65]), "G": (43, [59, 62, 67])}
+    bars = ["C", "C", "C", "C", "F", "C", "D7", "G7", "C", "C", "C", "C", "F", "C", "G7", "C"]
+
+    # 2 доли вступления (бубенцы), затем припев по кругу
+    t0 = 2 * beat
+    for b in range(4):
+        add(b * beat / 2, sleigh(0.1))
+        add(b * beat / 2 + beat / 4, sleigh(0.05))
+    loop = 0
+    while t0 + loop * 64 * beat < dur:
+        base = t0 + loop * 64 * beat
+        t = base
+        for f, d in mel:
+            add(t, celesta(hz(f), d * beat), 0.16)
+            add(t, celesta(hz(f + 12), d * beat), 0.035)   # октава выше — «блеск»
+            t += d * beat
+        for bi, name in enumerate(bars):
+            root, chord = CH[name]
+            bt = base + bi * 4 * beat
+            for q in range(4):
+                tq = bt + q * beat
+                if q % 2 == 0:   # «ум»: бас + бочка
+                    add(tq, bass(hz(root if q == 0 else root + 7), beat * 0.95), 0.22)
+                    add(tq, kick(), 0.22)
+                else:            # «па»: аккорд + щелчок
+                    for m in chord:
+                        add(tq, piano(hz(m), beat * 0.6), 0.05)
+                    add(tq, snap(), 0.06)
+                add(tq, sleigh(0.07))
+                add(tq + beat / 2, sleigh(0.045))
+        loop += 1
+    # реверберация (затухающий шум как импульсная характеристика)
+    ir_len = int(1.6 * sr)
+    ir = rng.normal(0, 1, ir_len) * np.exp(-np.arange(ir_len) / sr * 4.0)
+    ir /= np.sqrt((ir ** 2).sum())
+    L = 1 << int(np.ceil(np.log2(n + ir_len)))
+    wet = np.fft.irfft(np.fft.rfft(out, L) * np.fft.rfft(ir, L), L)[:n]
+    out = out + 0.22 * wet
+    # приглушение под голос и плавные края
     tt = np.arange(n) / sr
     a, b = speech
-    duck = 1 - 0.72 * np.clip(np.minimum((tt - a + 0.3) / 0.3, (b + 0.4 - tt) / 0.4), 0, 1)
-    fade = np.clip(np.minimum(tt / 0.2, (dur - tt) / 1.2), 0, 1)
+    duck = 1 - 0.74 * np.clip(np.minimum((tt - a + 0.3) / 0.3, (b + 0.4 - tt) / 0.4), 0, 1)
+    fade = np.clip(np.minimum(tt / 0.05, (dur - tt) / 1.5), 0, 1)
     out = out / max(1e-6, np.abs(out).max()) * 0.6 * MUSIC_VOL
     out = np.clip(out * duck * fade, -1, 1)
     pcm = (out * 32767).astype(np.int16)
