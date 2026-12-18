@@ -53,3 +53,14 @@ python3 make_implant_reel.py операция.mp4 анимация.mp4 preview 1
 python3 make_visual_reel.py
 python3 make_visual_reel.py preview 3.5 8 12.5
 ```
+
+## «Тісті бір күнде қайтару» — казахская озвучка (ASYLBEK DENTAL)
+
+`make_implant_kz.py` → `out/implant_kz.mp4` (9:16, ~29 сек). Текст про классическую имплантацию взят из русского ролика и переведён на казахский; озвучка — Piper TTS, голос `kk_KZ-issai-high` (диктор 0). Из русского ролика использована только графика импланта (без врача, логотипа, кабинетов и надписей); диагностика и установка — кадры ASYLBEK DENTAL, остальное — 3D-анимация. Субтитры подсвечиваются по словам, шаги 1–2–3, музыка приглушается под голос.
+
+```
+pip install piper-tts      # голос: huggingface.co/rhasspy/piper-voices → kk/kk_KZ/issai/high
+python3 make_implant_kz.py операция.mp4 3d.mp4 рус_ролик.mp4 kk_KZ-issai-high.onnx
+```
+
+Фразы, заголовки и кадры — в списке `SECTIONS`.
