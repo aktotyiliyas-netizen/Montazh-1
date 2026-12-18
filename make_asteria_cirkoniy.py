@@ -40,6 +40,30 @@ OLD_PRICE = "80 000 ₸"
 NEW_PRICE = "49 990 ₸"
 CTA_BUTTON = "ЖАЗЫЛУ"
 CTA_NOTE = "Орын саны шектеулі"
+PRICE_NOTE = "Тек осы айда!"
+OUT_NAME = "asteria_cirkoniy.mp4"
+
+# Вариант 2 — другой текст:  python3 make_asteria_cirkoniy.py v2  → out/asteria_cirkoniy_v2.mp4
+V2 = dict(
+    HOOK=["Тісіңіз", "бұзылды ма?"],
+    HOOK_SUB="Күлкіңізді қайтарамыз!",
+    TITLE=["Цирконий", "коронка"],
+    TITLE_SUB="Ақ. Мықты. Табиғи.",
+    BENEFITS_TITLE="Артықшылықтары",
+    BENEFITS=[
+        "Металсыз — аллергия тудырмайды",
+        "Түсі өз тісіңізден айырмашылықсыз",
+        "Шайнағанда өте берік",
+        "Жылдар бойы түсі өзгермейді",
+    ],
+    PRICE_LABEL="Арнайы баға",
+    PRICE_NOTE="Сапалы әрі қолжетімді",
+    CTA_BUTTON="ЖАЗЫЛЫҢЫЗ",
+    CTA_NOTE="Әдемі күлкі осыдан басталады",
+    OUT_NAME="asteria_cirkoniy_v2.mp4",
+)
+if "v2" in sys.argv:
+    globals().update(V2)
 
 MUSIC = True
 # ===================================================================
@@ -504,11 +528,12 @@ def scene4(c, t):
     # «Акция!» бейдж
     p = ease_back(prog(t, T4 + 0.05, 0.5))
     out = 1 - ease_in_out(prog(t, T5 - 0.35, 0.35))
-    rot_badge = round_box(360, 110, 55, RED + (255,))
+    lbl = text_img(PRICE_LABEL, 60, WHITE, "ExtraBold", shadow=False)
+    rot_badge = round_box(max(360, lbl.width + 20), 110, 55, RED + (255,))
     paste(c, rot_badge, W / 2, 470, clamp(p) * out, p)
     paste(c, text_img(PRICE_LABEL, 60, WHITE, "ExtraBold", shadow=False), W / 2, 468, clamp(p) * out, p)
     a, dy = in_out(t, T4 + 0.2, T5 - 0.35)
-    paste(c, text_img("Цирконий коронка", 64, WHITE, "Bold"), W / 2, 640 + dy, a)
+    paste(c, text_img(" ".join(TITLE), 64, WHITE, "Bold"), W / 2, 640 + dy, a)
     # старая цена + зачёркивание
     a2, dy2 = in_out(t, T4 + 0.45, T5 - 0.35)
     old = text_img(OLD_PRICE, 92, SOFT, "SemiBold")
@@ -532,7 +557,7 @@ def scene4(c, t):
         c.alpha_composite(g.filter(ImageFilter.GaussianBlur(60)))
         paste(c, text_img(NEW_PRICE, 168, GOLD, "Black"), W / 2 + shake, 1040, clamp(p3 * 3) * out, sc * pulse)
     a4, dy4 = in_out(t, T4 + 2.2, T5 - 0.35)
-    paste(c, text_img("Тек осы айда!", 52, WHITE, "Medium"), W / 2, 1250 + dy4, a4)
+    paste(c, text_img(PRICE_NOTE, 52, WHITE, "Medium"), W / 2, 1250 + dy4, a4)
     flash(c, t, T4 + 1.55, 0.35, 0.3)
 
 
@@ -693,7 +718,7 @@ def make_music(path, sr=44100):
 # ------------------------------ render -----------------------------
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
-    out = os.path.join(OUT_DIR, "asteria_cirkoniy.mp4")
+    out = os.path.join(OUT_DIR, OUT_NAME)
     audio = os.path.join(OUT_DIR, "_music.wav")
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
@@ -716,9 +741,10 @@ def main():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "preview":
+    args = [a for a in sys.argv[1:] if a != "v2"]
+    if args and args[0] == "preview":
         os.makedirs(OUT_DIR, exist_ok=True)
-        for ts in map(float, sys.argv[2:]):
+        for ts in map(float, args[1:]):
             render_frame(ts).save(os.path.join(OUT_DIR, f"preview_{ts:.1f}.png"))
     else:
         main()

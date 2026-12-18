@@ -34,3 +34,9 @@ python3 edit_hook.py исходник.MOV preview 3.0 8.5
 ```
 python3 make_asteria_cirkoniy.py
 ```
+
+Вариант 2 с другим текстом («Тісіңіз бұзылды ма?», «Арнайы баға», «ЖАЗЫЛЫҢЫЗ») — `out/asteria_cirkoniy_v2.mp4`:
+
+```
+python3 make_asteria_cirkoniy.py v2
+```
