@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:Mont;src:url(../fonts/Montserrat.ttf);font-weight:100 900}
+*{margin:0;padding:0;box-sizing:border-box}
+body{width:1080px;height:1920px;overflow:hidden;font-family:Mont,sans-serif;color:#1e3640;position:relative;
+ background:radial-gradient(900px 700px at 110% 10%,#d7f1f0 0,transparent 60%),radial-gradient(800px 700px at -20% 75%,#dcefee 0,transparent 60%),linear-gradient(#fbfdfd,#eef5f5)}
+.blob{position:absolute;border-radius:50%;filter:blur(2px)}
+.c{position:absolute;left:0;right:0;text-align:center}
+.h1{top:120px;font-weight:900;font-size:58px;letter-spacing:-.01em;color:#22343c}
+.ribbon{position:absolute;top:205px;left:50%;transform:translateX(-50%) skewX(-8deg);padding:18px 54px;border-radius:26px;
+ background:linear-gradient(180deg,#4aa9b4,#1d7f8c);box-shadow:0 14px 30px rgba(29,127,140,.35),inset 0 2px 0 rgba(255,255,255,.35);white-space:nowrap}
+.ribbon span{display:block;transform:skewX(8deg);font-weight:900;font-size:60px;color:#fff;letter-spacing:-.01em;text-shadow:0 3px 0 rgba(0,0,0,.12)}
+.swoosh{position:absolute;top:318px;left:240px}
+.sub{position:absolute;top:378px;left:120px;right:110px;display:flex;align-items:center;gap:30px}
+.sub .bar{width:4px;height:96px;background:#c9d6d8;border-radius:2px}
+.sub .t{font-weight:800;font-size:40px;line-height:1.18;color:#22343c}
+.sub b{color:#1d8f9b}
+.photos{position:absolute;top:530px;left:90px;right:90px;height:960px}
+.ph{position:absolute;left:0;right:0;height:450px;border-radius:40px;background-size:cover;background-position:center;border:8px solid #fff;box-shadow:0 24px 50px rgba(30,54,64,.22)}
+.ph.a{top:0;background-image:url(before.jpg)}
+.ph.b{top:510px;background-image:url(after.jpg)}
+.lab{position:absolute;padding:12px 34px;border-radius:18px;background:#fff;font-weight:800;font-size:34px;box-shadow:0 8px 20px rgba(0,0,0,.12)}
+.ph.a .lab{left:28px;bottom:-30px}
+.ph.b .lab{right:28px;bottom:-30px;background:#1d8f9b;color:#fff}
+.arrow{position:absolute;top:438px;left:50%;margin-left:-46px;width:92px;height:92px;border-radius:50%;background:#1d8f9b;border:7px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 24px rgba(0,0,0,.2);z-index:2}
+.price{position:absolute;top:1565px;left:105px;right:105px;height:118px;border:4px solid #1d8f9b;border-radius:60px;background:#fff;display:flex;align-items:baseline;justify-content:center;gap:16px;padding-top:22px;box-shadow:0 12px 30px rgba(30,54,64,.12);font-weight:900;color:#22343c}
+.price .s{font-size:42px}
+.price .n{font-size:78px;color:#1d8f9b;letter-spacing:-.02em;line-height:.9}
+.btn{position:absolute;top:1712px;left:170px;right:170px;height:112px;border-radius:30px;background:linear-gradient(180deg,#4aa9b4,#1d7f8c);display:flex;align-items:center;gap:30px;padding:0 44px;color:#fff;box-shadow:0 14px 30px rgba(29,127,140,.35),inset 0 2px 0 rgba(255,255,255,.35)}
+.btn .bar{width:3px;height:70px;background:rgba(255,255,255,.5)}
+.btn .t{font-weight:900;font-size:38px;line-height:1.05}
+.until{position:absolute;top:1850px;left:0;right:0;display:flex;align-items:center;justify-content:center;gap:14px;font-weight:800;font-size:28px;color:#22343c}
+.until:before,.until:after{content:"";width:90px;height:3px;background:#c9d6d8;border-radius:2px}
+</style></head><body>
+<div class="blob" style="width:340px;height:340px;right:-120px;top:520px;background:#e1f3f2"></div>
+<div class="blob" style="width:260px;height:260px;left:-110px;top:1180px;background:#e4f2f1"></div>
+
+<div class="c h1">БЫСТРОЕ И КОМФОРТНОЕ</div>
+<div class="ribbon"><span>ВЫРАВНИВАНИЕ ЗУБОВ</span></div>
+<svg class="swoosh" width="600" height="30" viewBox="0 0 600 30"><path d="M10 22 Q 300 -4 590 14" stroke="#1d8f9b" stroke-width="5" fill="none" stroke-linecap="round" opacity=".7"/></svg>
+
+<div class="sub">
+  <svg width="120" height="120" viewBox="0 0 120 120" fill="none" stroke="#1d8f9b" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 18c-14 0-20 12-20 26 0 14 6 22 9 34 3 14 5 30 14 30s10-18 13-30c2-6 4-8 8-8s6 2 8 8c3 12 4 30 13 30s11-16 14-30c3-12 9-20 9-34 0-14-6-26-20-26-10 0-15 5-24 5s-14-5-24-5z"/>
+    <path d="M18 50h84" stroke-width="4"/><rect x="34" y="42" width="16" height="16" rx="3" fill="#fff"/><rect x="70" y="42" width="16" height="16" rx="3" fill="#fff"/>
+  </svg>
+  <div class="bar"></div>
+  <div class="t">УСТАНОВИМ БРЕКЕТЫ<br>В <b>ШЫМКЕНТЕ</b> ЗА 1 ВИЗИТ</div>
+</div>
+
+<div class="photos">
+  <div class="ph a"><div class="lab">ДО</div></div>
+  <div class="arrow"><svg width="40" height="40" viewBox="0 0 40 40"><path d="M10 14l10 10 10-10" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <div class="ph b"><div class="lab">С БРЕКЕТАМИ</div></div>
+</div>
+
+<div class="price"><span class="s">ОТ</span><span class="n">29 990</span><span class="s">ТЕНГЕ / ЧЕЛЮСТЬ</span></div>
+
+<div class="btn">
+  <svg width="78" height="78" viewBox="0 0 78 78" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="14" width="62" height="56" rx="10"/><path d="M8 30h62M24 6v14M54 6v14M27 50l9 9 16-18"/></svg>
+  <div class="bar"></div>
+  <div class="t">БЕСПЛАТНАЯ<br>КОНСУЛЬТАЦИЯ</div>
+</div>
+<div class="until"><svg width="34" height="34" viewBox="0 0 34 34" fill="none" stroke="#22343c" stroke-width="3.5" stroke-linecap="round"><circle cx="17" cy="17" r="14"/><path d="M17 9v9l6 4"/></svg>ТОЛЬКО ДО 31 ДЕКАБРЯ</div>
+</body></html>
