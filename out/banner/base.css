@@ -1,0 +1,29 @@
+*{margin:0;padding:0;box-sizing:border-box}
+body{width:1080px;overflow:hidden;font-family:Mont;color:#fff;text-align:center;
+ background:radial-gradient(120% 60% at 50% 100%,#1c4fd8 0%,#0b2a8f 45%,#06164f 100%);
+ display:flex;flex-direction:column;align-items:center;justify-content:space-evenly}
+.ny{font:900 36px Unb;letter-spacing:2px;color:#2a1a00;padding:16px 40px;border-radius:50px;white-space:nowrap;
+ background:linear-gradient(180deg,#ffe48a,#f5b51c);box-shadow:0 8px 30px rgba(245,181,28,.55)}
+h1{font:900 92px/1 Unb;text-transform:uppercase;text-shadow:0 6px 24px rgba(0,0,0,.35)}
+.sub{font:800 46px Mont;color:#ffd75a;margin-top:14px}
+.photos{display:flex;flex-direction:column;gap:14px}
+.ph{position:relative;width:1000px;border-radius:28px;border:4px solid rgba(255,255,255,.9);background-size:cover;background-position:center;box-shadow:0 12px 36px rgba(0,0,0,.45)}
+.ph.a{background-image:url(do.jpg)}.ph.b{background-image:url(posle.jpg)}
+.tag{position:absolute;left:22px;top:20px;font:900 32px Unb;padding:10px 26px;border-radius:40px}
+.ph.a .tag{background:rgba(10,20,60,.8);border:2px solid rgba(255,255,255,.5)}
+.ph.b .tag{background:linear-gradient(90deg,#e2102a,#ff3b4f)}
+.ben{display:flex;justify-content:center;gap:14px}
+.ben div{font:600 29px Mont;padding:12px 24px;border-radius:30px;background:rgba(255,255,255,.1);border:1.5px solid rgba(255,255,255,.3)}
+.ben b{color:#5fe08a;font-weight:800;margin-right:8px}
+.old{display:inline-block;background:#fff;color:#0b1f6e;font:800 40px Mont;padding:10px 38px 12px;border-radius:22px 22px 0 0}
+.old s{text-decoration:none;position:relative}
+.old s:after{content:"";position:absolute;left:-4px;right:-4px;top:50%;height:5px;background:#e2102a;transform:rotate(-8deg)}
+.price{width:880px;font:900 150px/1 Unb;letter-spacing:-2px;padding:24px 0 28px;border-radius:34px;
+ background:linear-gradient(180deg,#ff2d44,#c4061d);border:4px solid #fff;box-shadow:0 14px 40px rgba(226,16,42,.55)}
+.price small{font:900 88px Mont}
+.chip{font:800 36px Mont;padding:16px 32px;border-radius:50px;border:3px solid rgba(255,255,255,.85);background:rgba(6,22,79,.5)}
+.chip em{font:900 46px Unb;font-style:normal;color:#ffd200;margin-right:10px;vertical-align:-3px}
+.until{font:800 36px Mont;color:#ffe48a}
+.city{display:inline-flex;align-items:center;gap:16px;font:900 52px Unb;letter-spacing:2px;
+ padding:14px 60px;border-radius:60px;background:linear-gradient(180deg,#ff2d44,#c4061d);border:3px solid #fff}
+.stack{display:flex;flex-direction:column;align-items:center;gap:16px}
