@@ -27,3 +27,14 @@ h1{font:900 92px/1 Unb;text-transform:uppercase;text-shadow:0 6px 24px rgba(0,0,
 .city{display:inline-flex;align-items:center;gap:16px;font:900 52px Unb;letter-spacing:2px;
  padding:14px 60px;border-radius:60px;background:linear-gradient(180deg,#ff2d44,#c4061d);border:3px solid #fff}
 .stack{display:flex;flex-direction:column;align-items:center;gap:16px}
+.decor{position:absolute;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+body>*:not(.decor){position:relative;z-index:1}
+.decor span{position:absolute;color:#fff;line-height:1}
+.garland{position:absolute;top:-4px;left:0;z-index:3}
+.ball{position:absolute;top:0;display:flex;flex-direction:column;align-items:center;z-index:2}
+.str{width:2px;background:rgba(255,255,255,.55)}
+.cap{width:12px;height:9px;background:linear-gradient(90deg,#b88a2a,#ffe08a,#b88a2a);border-radius:2px}
+.orb{border-radius:50%;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+.drift{position:absolute;left:0;bottom:0}
+.cap-snow{position:absolute;left:-6px;top:-14px;width:calc(100% + 12px);height:32px;filter:drop-shadow(0 3px 3px rgba(0,0,0,.25))}
+.price{position:relative}
