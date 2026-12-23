@@ -17,14 +17,16 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 TITLE = ["НОВОГОДНЯЯ", "АКЦИЯ"]
 CITY = "ШЫМКЕНТ"
 SUBTITLE = ["Свежая отборная клубника", "Премиальный бельгийский шоколад"]
-PRICES = [
-    ("9 шт", "5.490 тг"),
-    ("12 шт", "6.990 тг"),
-    ("16 шт", "9.490 тг"),
-    ("20 шт", "11.590 тг"),
-    ("25 шт", "13.990 тг"),
-    ("30 шт", "16.990 тг"),
+PRICES = [  # (кол-во, новая цена, старая цена — зачёркнута)
+    ("9 шт", "4.490 тг", "5.490 тг"),
+    ("12 шт", "5.990 тг", "6.990 тг"),
+    ("16 шт", "8.490 тг", "9.490 тг"),
+    ("20 шт", "10.590 тг", "11.590 тг"),
+    ("25 шт", "12.990 тг", "13.990 тг"),
+    ("30 шт", "15.990 тг", "16.990 тг"),
 ]
+PROMO = ["АКЦИЯ!", "ТОЛЬКО 3 ДНЯ!"]
+PAY = ["РАССРОЧКА / РЕД", "Удобная оплата"]
 # ===================================================================
 
 W, H, FPS = 1080, 1920, 30
@@ -119,8 +121,8 @@ def make_city():
 def make_card():
     """Белая карточка с подзаголовком и ценами; строки отдельно для анимации."""
     fs = font(40, "SemiBold")
-    fq, fp = font(78, "Bold"), font(84, "Black")
-    w = 900
+    fq, fp = font(62, "Bold"), font(70, "Black")
+    w = 980
     pad_top = 40
     sub_h = 60 * len(SUBTITLE)
     row_h = 104
@@ -137,15 +139,50 @@ def make_card():
     card = shadowed(card, 18, 120, (0, 10))
 
     rows = []
-    for i, (q, p) in enumerate(PRICES):
+    fo = font(46, "SemiBold")
+    for i, (q, p, old) in enumerate(PRICES):
         r = Image.new("RGBA", (w, row_h), (0, 0, 0, 0))
         rd = ImageDraw.Draw(r)
         if i % 2 == 0:
             rd.rounded_rectangle([40, 6, w - 40, row_h - 6], 26, fill=(255, 236, 238, 255))
-        rd.text((90, row_h / 2), q, font=fq, fill=RED, anchor="lm")
-        rd.text((w - 90, row_h / 2), p, font=fp, fill=RED, anchor="rm")
+        rd.text((70, row_h / 2), q, font=fq, fill=RED, anchor="lm")
+        ox = w - 65
+        rd.text((ox, row_h / 2 + 4), old, font=fo, fill=(90, 80, 82), anchor="rm")
+        ow = fo.getlength(old)
+        rd.line([(ox - ow - 6, row_h / 2 + 6), (ox + 6, row_h / 2 - 2)], fill=INK, width=5)
+        rd.text((660, row_h / 2), p, font=fp, fill=RED, anchor="rm")
         rows.append((r, 30, y + row_h * i))
     return card, rows
+
+
+def make_promo():
+    """Наклонная плашка «АКЦИЯ! ТОЛЬКО 3 ДНЯ!»."""
+    f1, f2 = font(62, "Black"), font(46, "Black")
+    w, h = 420, 190
+    img = Image.new("RGBA", (w + 40, h + 40), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([20, 20, 20 + w, 20 + 100], 18, fill=RED)
+    d.rounded_rectangle([35, 110, 20 + w, 20 + h], 18, fill=GOLD)
+    d.text((20 + w / 2, 70), PROMO[0], font=f1, fill=WHITE, anchor="mm")
+    d.text((28 + w / 2, 165), PROMO[1], font=f2, fill=INK, anchor="mm")
+    return shadowed(img.rotate(6, Image.BICUBIC, expand=True), 10, 110, (0, 6))
+
+
+def make_pay():
+    """Зелёная плашка «РАССРОЧКА / РЕД — Удобная оплата»."""
+    f1, f2 = font(44, "Black"), font(36, "Medium")
+    w, h = 560, 190
+    img = Image.new("RGBA", (w + 40, h + 40), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    green = (46, 160, 67)
+    d.rounded_rectangle([20, 20, 20 + w, 20 + 100], 50, fill=green)
+    d.text((42, 70), PAY[0], font=f1, fill=WHITE, anchor="lm")
+    cx, cy = 20 + w - 42, 70
+    d.ellipse([cx - 34, cy - 34, cx + 34, cy + 34], fill=WHITE)
+    d.line([(cx - 16, cy + 1), (cx - 4, cy + 14), (cx + 18, cy - 12)], fill=green, width=8)
+    d.rounded_rectangle([50, 125, 20 + w - 30, 20 + h], 30, fill=(255, 255, 255, 240))
+    d.text((20 + w / 2 - 5, 167), PAY[1], font=f2, fill=INK, anchor="mm")
+    return shadowed(img, 10, 110, (0, 6))
 
 
 # ----------------------------- монтаж -----------------------------
@@ -161,7 +198,10 @@ def main():
     card, rows = make_card()
     title_xy = ((W - title.width) // 2, 70)
     city_xy = ((W - city.width) // 2, title_xy[1] + title.height - 10)
-    card_xy = ((W - card.width) // 2, H - card.height - 50)
+    card_xy = ((W - card.width) // 2, H - card.height - 40)
+    promo, pay = make_promo(), make_pay()
+    promo_xy = (25, card_xy[1] - promo.height + 30)
+    pay_xy = (W - pay.width - 25, card_xy[1] - pay.height + 40)
 
     rnd = random.Random(7)
     flakes = [(rnd.uniform(0, W), rnd.uniform(-H, H), rnd.uniform(3, 9), rnd.uniform(60, 160),
@@ -216,6 +256,8 @@ def main():
         put(frame, title, title_xy, t, 0.15, 0.55, scale_pop=True)
         put(frame, city, city_xy, t, 0.55, 0.4, dy=-30)
         put(frame, card, card_xy, t, 0.9, 0.5, dy=120)
+        put(frame, promo, promo_xy, t, 2.3, 0.5, scale_pop=True)
+        put(frame, pay, pay_xy, t, 2.6, 0.5, scale_pop=True)
         for j, (r, rx, ry) in enumerate(rows):
             put(frame, r, (card_xy[0] + rx, card_xy[1] + ry), t, 1.25 + 0.15 * j, 0.35, dy=30)
 
